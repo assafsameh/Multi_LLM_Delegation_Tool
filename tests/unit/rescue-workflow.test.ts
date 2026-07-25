@@ -9,9 +9,11 @@ import { ProviderRegistry } from '../../src/core/providers/provider-registry.js'
 import { TaskManager } from '../../src/core/tasks/task-manager.js';
 import { CapableProvider } from '../support/capable-provider.js';
 import { FakeProvider } from '../../src/providers/fake/fake-provider.js';
+import { VerificationEngine } from '../../src/core/verification/verification-engine.js';
+import { FakeProcessRunner } from '../support/fake-process-runner.js';
 import type { LlmProvider } from '../../src/core/providers/provider.js';
 
-function setup(provider: LlmProvider) {
+function setup(provider: LlmProvider, runner = new FakeProcessRunner()) {
   const providers = new ProviderRegistry();
   providers.register(provider);
   const taskManager = new TaskManager();
@@ -20,7 +22,16 @@ function setup(provider: LlmProvider) {
   const discovery = new CapabilityDiscovery(providers);
   const workflows = new WorkflowRegistry();
   workflows.register(rescueWorkflow);
-  const engine = new WorkflowEngine({ workflows, providers, discovery, common, native, taskManager, host: 'h', primaryAgent: 'x' });
+  const verification = new VerificationEngine(runner, {
+    taskManager,
+    workspaceRoot: '/ws',
+    host: 'h',
+    primaryAgent: 'x',
+  });
+  const engine = new WorkflowEngine({
+    workflows, providers, discovery, common, native, taskManager,
+    verification, workspaceRoot: '/ws', host: 'h', primaryAgent: 'x',
+  });
   return { engine };
 }
 
@@ -37,7 +48,13 @@ describe('Rescue workflow', () => {
     const res = await engine.run(req());
     expect(res.status).toBe('completed');
     const byId = Object.fromEntries(res.steps.map((s) => [s.stepId, s.status]));
-    expect(byId).toEqual({ diagnose: 'completed', propose: 'completed', apply: 'skipped', verify: 'completed' });
+    expect(byId).toEqual({
+      diagnose: 'completed',
+      propose: 'completed',
+      apply: 'skipped',
+      'verify-execution': 'completed',
+      'verify-review': 'completed',
+    });
     expect(res.steps.find((s) => s.stepId === 'apply')!.skipReason).toBe('write-not-authorized');
   });
 
@@ -62,17 +79,17 @@ describe('Rescue workflow', () => {
     const res = await setup(provider).engine.run(req('workspace-write'));
     expect(provider.applyCalls).toBe(1); // no retry
     expect(res.steps.find((s) => s.stepId === 'apply')!.status).toBe('failed');
-    expect(res.steps.find((s) => s.stepId === 'verify')!.status).toBe('completed'); // optional failure → continue
+    expect(res.steps.find((s) => s.stepId === 'verify-review')!.status).toBe('completed'); // optional failure → continue
   });
 
   it('preserves partial results when a mandatory step fails', async () => {
-    const provider = new CapableProvider({ withApplyDiff: true, failCommon: ['review'] }); // verify fails
+    const provider = new CapableProvider({ withApplyDiff: true, failCommon: ['review'] }); // verify-review fails
     const res = await setup(provider).engine.run(req('workspace-write'));
     expect(res.status).toBe('failed');
     const byId = Object.fromEntries(res.steps.map((s) => [s.stepId, s.status]));
     expect(byId.diagnose).toBe('completed');
     expect(byId.propose).toBe('completed');
-    expect(byId.verify).toBe('failed');
+    expect(byId['verify-review']).toBe('failed');
   });
 
   it('is provider-agnostic: fails transparently when the provider lacks a required capability', async () => {
@@ -84,7 +101,13 @@ describe('Rescue workflow', () => {
   });
 
   it('freezes the canonical rescue step order and mandatory/access shape', () => {
-    expect(rescueWorkflow.steps.map((s) => s.id)).toEqual(['diagnose', 'propose', 'apply', 'verify']);
+    expect(rescueWorkflow.steps.map((s) => s.id)).toEqual([
+      'diagnose',
+      'propose',
+      'apply',
+      'verify-execution',
+      'verify-review',
+    ]);
     const byId = Object.fromEntries(rescueWorkflow.steps.map((s) => [s.id, s]));
     expect(byId.diagnose!.optional).toBeFalsy();
     expect(byId.diagnose!.accessMode ?? 'read-only').toBe('read-only');
@@ -92,18 +115,19 @@ describe('Rescue workflow', () => {
     expect(byId.propose!.accessMode ?? 'read-only').toBe('read-only');
     expect(byId.apply!.optional).toBe(true);
     expect(byId.apply!.accessMode).toBe('workspace-write');
-    expect(byId.verify!.optional).toBeFalsy();
-    expect(byId.verify!.accessMode ?? 'read-only').toBe('read-only');
+    expect(byId['verify-execution']!.kind).toBe('verification');
+    expect(byId['verify-review']!.optional).toBeFalsy();
+    expect(byId['verify-review']!.accessMode ?? 'read-only').toBe('read-only');
   });
 
-  it('reports verification as not-verified when only a proposal was made (apply skipped)', async () => {
+  it('reports verification as not-verified when no deterministic command ran (proposal only)', async () => {
     const res = await setup(new CapableProvider({ withApplyDiff: true })).engine.run(req());
     expect(res.outputs?.verification).toBe('not-verified');
   });
 
-  it('reports partially-verified when a change was applied but no test evidence exists', async () => {
+  it('remains not-verified when a change is applied but no deterministic checks ran', async () => {
     const res = await setup(new CapableProvider({ withApplyDiff: true })).engine.run(req('workspace-write'));
-    expect(res.outputs?.verification).toBe('partially-verified');
+    expect(res.outputs?.verification).toBe('not-verified'); // apply alone is NOT evidence
   });
 
   it('never claims verified from a provider review alone (no fabricated success)', async () => {

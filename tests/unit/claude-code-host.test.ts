@@ -1,8 +1,10 @@
 import { describe, it, expect } from 'vitest';
+import { tmpdir } from 'node:os';
 import { ClaudeCodeHost } from '../../src/hosts/claude-code/claude-code-host.js';
 import { ProviderRegistry } from '../../src/core/providers/provider-registry.js';
 import { FakeProvider } from '../../src/providers/fake/fake-provider.js';
 import { CapableProvider } from '../support/capable-provider.js';
+import { FakeProcessRunner } from '../support/fake-process-runner.js';
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
@@ -10,7 +12,14 @@ function host(): ClaudeCodeHost {
   const registry = new ProviderRegistry();
   registry.register(new FakeProvider());
   registry.register(new CapableProvider({ withApplyDiff: true }));
-  return new ClaudeCodeHost({ registry, host: 'claude-code', primaryAgent: 'claude' });
+  // Command-less workspace + fake runner so verification never spawns a real process in unit tests.
+  return new ClaudeCodeHost({
+    registry,
+    host: 'claude-code',
+    primaryAgent: 'claude',
+    workspaceRoot: tmpdir(),
+    processRunner: new FakeProcessRunner(),
+  });
 }
 
 describe('ClaudeCodeHost (long-lived session)', () => {
