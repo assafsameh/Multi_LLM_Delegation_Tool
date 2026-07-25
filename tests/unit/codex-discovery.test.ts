@@ -11,7 +11,7 @@ describe('Codex capability discovery', () => {
     const codex = await new CapabilityDiscovery(reg).discoverProvider('codex');
     expect(codex.available).toBe(true);
     expect(codex.common).toEqual(['review', 'challenge', 'delegate', 'consult']);
-    expect(codex.native.map((n) => n.id)).toEqual(['apply-diff']);
+    expect(codex.native.map((n) => n.id)).toEqual(['apply-diff', 'session-apply']);
   });
 
   it('advertises nothing when codex is not installed', async () => {

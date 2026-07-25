@@ -3,7 +3,9 @@ import type { LlmProvider, NativeCapabilityRequest } from '../../src/core/provid
 import { ACCESS_MODES, STABILITIES } from '../../src/core/capabilities/types.js';
 import { OrchestratorError } from '../../src/core/errors/orchestrator-error.js';
 
-const NATIVE_ERROR_PREFIX = 'PROVIDER_NATIVE_';
+// Native capabilities fail with a typed provider error — native, or session/patch for
+// session-coupled capabilities (e.g. Codex session-apply).
+const NATIVE_ERROR_PREFIXES = ['PROVIDER_NATIVE_', 'PROVIDER_SESSION_', 'PROVIDER_PATCH_'];
 
 function nativeReq(capabilityId: string, input: unknown): NativeCapabilityRequest {
   return { taskId: 't', providerId: 'p', capabilityId, input, executionMode: 'foreground', timeoutMs: 1000 };
@@ -69,7 +71,8 @@ export function runNativeCapabilityContract(name: string, makeProvider: () => Ll
           expect(res.nativeResult).toBeDefined();
         } catch (e) {
           expect(e).toBeInstanceOf(OrchestratorError);
-          expect((e as OrchestratorError).code.startsWith(NATIVE_ERROR_PREFIX)).toBe(true);
+          const code = (e as OrchestratorError).code;
+          expect(NATIVE_ERROR_PREFIXES.some((p) => code.startsWith(p))).toBe(true);
         }
       }
     });
