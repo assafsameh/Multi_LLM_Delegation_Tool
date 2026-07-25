@@ -45,7 +45,7 @@ explicit authorization, remediation — then verify with **deterministic evidenc
 |------|-----------|--------|------------|
 | diagnose | yes | read-only | common `delegate` |
 | propose | yes | read-only | common `delegate` |
-| apply | no (optional) | workspace-write | resolves a provider write capability (e.g. native `apply-diff`) |
+| apply | no (optional) | workspace-write | resolves a provider write capability — prefers session-coupled `session-apply`, else `apply-diff` |
 | verify-execution | yes | read-only (orchestrator) | **deterministic** — runs configured/detected commands |
 | verify-review | yes | read-only | common `review` (advisory only) |
 
@@ -60,6 +60,14 @@ explicit authorization, remediation — then verify with **deterministic evidenc
 - **Deterministic verification** (`outputs.verification`, evidence in `outputs.verificationEvidence`):
   set purely from real command evidence by `verify-execution`; `verify-review` is advisory and cannot
   produce or upgrade the verdict. See **Deterministic verification** below.
+- **Codex session coupling** (see [docs/codex-session.md](codex-session.md)): with the Codex provider,
+  all steps reuse **one Codex thread** for the run (carried by an opaque `workflowRunId` the engine
+  never interprets). `diagnose` creates the thread; `propose`/`apply`/`verify-review` resume it; `apply`
+  (native `session-apply`) resumes with a `workspace-write` sandbox and edits files **in-session** — no
+  separate `codex apply`. Reuse is capability-driven (the provider advertises `session-apply`), never
+  provider-name branching in the engine; a missing/mismatched session fails with a typed
+  `PROVIDER_SESSION_*`/`PROVIDER_PATCH_*` error. **A resumable Codex provider session is NOT a native
+  cross-provider session transfer.**
 - **Transport note**: earlier apparent "Codex latency" was actually a transport bug — the child's
   stdin was left open, so `codex exec` / `claude -p` blocked waiting for stdin/EOF. Fixed by closing
   stdin when nothing is piped. A Codex `consult` now completes in ~7s; a full read-only Codex rescue is

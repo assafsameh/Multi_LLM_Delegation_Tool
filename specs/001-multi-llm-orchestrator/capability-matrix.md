@@ -97,6 +97,22 @@ to a **seeded, resumable** `new-provider-session` (reading the Claude JSONL, res
   `apply-diff` (which `requiresGitRepository`) was blocked by `PROVIDER_NATIVE_RUNTIME_REQUIREMENT_MISSING`.
   The engine now derives `hasWorkspace`/`hasGitRepository` from the workspace root.
 
+## Codex session-coupled rescue (verified live, 2026-07-26)
+
+- **Verified mechanism**: `codex exec --json` emits `thread.started.thread_id`; `codex exec --json
+  --sandbox <mode> resume <thread_id> "<prompt>"` resumes the thread and retains context (confirmed
+  live). Apply = resume with `--sandbox workspace-write` and let Codex edit files **in-session** (no
+  `codex apply`). See [docs/codex-session.md](../../docs/codex-session.md).
+- **Native capability**: Codex now advertises `session-apply` (workspace-write, requires git repo);
+  rescue's apply step prefers it over `apply-diff` (capability-driven, no provider-name branching).
+- **Session affinity**: carried by an opaque `workflowRunId`; the CodexProvider maps it to one thread
+  per run. `diagnose` creates, `propose`/`apply`/`verify-review` resume. The Workflow Engine never sees
+  a thread id.
+- **Live disposable-repo result**: a failing `add(a,b)=a-b` repo → rescue `completed`, **apply via
+  `session-apply` edited add.js in-session** (`a-b` → `a+b`), `node test.js` went **exit 1 → exit 0**,
+  `verification: verified` (40s). The earlier stateless propose→`codex apply` failure is resolved; a
+  regression test locks it in.
+
 ## Cross-cutting decisions
 
 - All real providers implement `getRuntimeAvailability()` truthfully (installed? authed? version? git-repo? capability-specific).
