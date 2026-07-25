@@ -1,0 +1,123 @@
+# Orchestrator Workflow Layer (V1)
+
+Workflows are the third capability layer, composing the first two:
+
+```
+Common Capabilities  +  Provider-Native Capabilities  +  Orchestrator Workflows
+```
+
+```
+Primary Agent → Orchestrator Workflow → step(s) → Common and/or Native Capabilities → Provider(s) → Workflow Result
+```
+
+Workflows are **provider-aware but never provider-hardcoded**: each step declares the capability it
+needs, and the engine resolves availability from **capability discovery** (by capability id, never by
+provider name). Steps execute through the existing common/native engines, so they reuse the shared
+`TaskManager`, retry policy, access policy, redaction boundary, timeout budget, and normalized result
+envelope. There is **no** second lifecycle/retry/redaction/cancellation system.
+
+Canonical surface (long-lived host / CLI):
+
+```
+/ai:workflow rescue  --provider <id> --prompt "<problem>" [--access read-only|workspace-write] [--timeout-ms <n>]
+/ai:workflow handoff --provider <id> --objective "<text>" [--mode context-only|new-provider-session|native-session-transfer] [--allow-unredacted] [--timeout-ms <n>]
+```
+
+Provider-specific commands (e.g. `/ai:codex:rescue`) are **not** the architecture.
+
+## Statuses (frozen, V1)
+
+- Workflow: `completed` · `failed` · `stopped` · `timed_out` · `cancelled`
+- Step: `completed` · `skipped` · `failed` · `cancelled` · `timed_out`
+- Skip reasons: `capability-unavailable` · `write-not-authorized` · `provider-unavailable` ·
+  `workflow-cancelled` · `timeout-budget-exhausted`
+
+All workflow results are **advisory** — never auto-applied or auto-merged.
+
+## Rescue
+
+**Purpose**: hand a difficult problem to a provider for independent investigation and, only with
+explicit authorization, remediation — then verify.
+
+**Steps** (canonical order): `diagnose → propose → apply → verify`
+
+| Step | Mandatory | Access | Capability |
+|------|-----------|--------|------------|
+| diagnose | yes | read-only | common `delegate` |
+| propose | yes | read-only | common `delegate` |
+| apply | no (optional) | workspace-write | resolves a provider write capability (e.g. native `apply-diff`) |
+| verify | yes | read-only | common `review` |
+
+- **Default read-only.** `apply` runs only when the request is authorized `--access workspace-write`
+  **and** the provider actually offers a write/apply capability (resolved via discovery). Otherwise it
+  is **skipped transparently** (`write-not-authorized` or `capability-unavailable`).
+- **Non-idempotent writes are not auto-retried** (inherited retry policy).
+- **Mandatory capability missing → fail transparently** (`PROVIDER_CAPABILITY_UNSUPPORTED`); optional
+  missing → skipped. No silent emulation.
+- **Partial results preserved**: a failed mandatory step stops the workflow but earlier step results
+  are retained.
+- **Verification is evidence-aware** (in `outputs.verification`), never fabricated:
+  - `not-verified` — proposal only (apply skipped)
+  - `partially-verified` — a change was applied but no deterministic test evidence exists
+  - `verified` — **only** when deterministic evidence is present (`outputs.testEvidence === 'passed'`);
+    a provider merely saying "looks correct" never becomes `verified`.
+- **Transport note**: earlier apparent "Codex latency" was actually a transport bug — the child's
+  stdin was left open, so `codex exec` / `claude -p` blocked waiting for stdin/EOF. Fixed by closing
+  stdin when nothing is piped. A Codex `consult` now completes in ~7s; a full read-only Codex rescue is
+  fast and live-verified. Still pass a generous `--timeout-ms` for multi-step runs.
+
+## Handoff
+
+**Purpose**: transfer useful working context to another provider as honestly as possible. Extraction
+and **redaction happen before delivery**; only the relevant context is sent (no whole-session dump).
+
+**Achieved modes** (the result reports the mode actually achieved):
+
+- `context-only` — the package is built and redacted but **not delivered** (no provider invocation).
+- `new-provider-session` — the redacted package is delivered to a fresh, independent provider session;
+  a provider-side session reference is recorded when available.
+- `native-session-transfer` — used **only** when the provider advertises a real native
+  `session-import` capability. Requested explicitly but unavailable → `PROVIDER_NATIVE_CAPABILITY_UNSUPPORTED`
+  (no false claim).
+
+**context copying ≠ true session transfer.** The layer never labels a context copy as a session
+transfer.
+
+- **Redaction** always applies at the package boundary. If a native transfer's runtime cannot guarantee
+  redaction, it requires `--allow-unredacted`; without it, `auto` falls back to `new-provider-session`
+  and an explicit `native-session-transfer` request fails truthfully.
+- **Preserved context** (where applicable): objective, relevant decisions, files/diff references,
+  test/failure context, verified prior findings. **Secrets are never transferred.**
+- **Execution identity / independence** is preserved and reported truthfully in `metadata.execution`.
+- **Provider-specific enrichment** (deferred): a Codex adapter could use `codex app-server` thread
+  import/resume (reading the Claude session JSONL, restricted to `~/.claude/projects`) to make a Codex
+  handoff a *seeded, resumable* `new-provider-session` — still not `native-session-transfer`.
+
+## Cancellation & timeout
+
+- **Single lifecycle authority**: `TaskManager`. The workflow tracks the active step's task id and, on
+  abort, calls `TaskManager.cancel(activeStepTaskId)` — no second cancellation system.
+- **Provider supports cancel** → the step is `cancelled`; **no subsequent step starts**.
+- **Provider does not support cancel** → the workflow **stops waiting** and reports the truthful
+  outcome; the active provider task keeps running until it finishes on its own.
+- **`workflow stopped waiting` ≠ `provider process terminated`** — the orchestrator never claims process
+  termination it cannot confirm.
+- **Timeout budget**: an overall deadline bounds the workflow; each step gets the remaining budget.
+  Exhausting the budget before a step → `skipped: timeout-budget-exhausted` (workflow `timed_out`); a
+  per-step timeout → step `timed_out` (workflow `timed_out`).
+- **Late completion never overwrites** a `cancelled`/`timed_out` terminal result.
+
+## Provider matrix
+
+Legend: **impl** = implemented · **det** = deterministically tested (FakeProvider/mocks) ·
+**live** = verified against the real provider · **n/a** = unavailable here.
+
+| Provider | Rescue (read-only) | Rescue apply | Handoff achieved mode | Cancellation |
+|----------|--------------------|--------------|-----------------------|--------------|
+| claude | impl · det · live | n/a (no write capability → skipped, `capability-unavailable`) | `new-provider-session` (impl · det · live) | provider-level unsupported (AbortSignal only) |
+| codex | impl · det · live (~7s/step) | native `apply-diff` (impl · det; live only in a disposable git repo) | `new-provider-session` (impl · det) | provider-level unsupported (AbortSignal only) |
+| glm | impl · det (needs `GLM_API_KEY`) | n/a | `new-provider-session` when configured | provider-level unsupported |
+| fake | det (transparent failure — no `delegate`) | det (skip) | det (all modes) | det (supported + unsupported) |
+
+`native-session-transfer` is not achievable with any current real provider (none advertise a native
+session-import capability); it is deterministically tested via a synthetic provider only.

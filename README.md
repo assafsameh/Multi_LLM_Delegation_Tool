@@ -1,0 +1,110 @@
+# Multi-LLM Orchestrator (V1)
+
+A provider-agnostic orchestrator that lets a primary AI coding agent use other LLM providers as
+peers through two separate capability layers — portable **common capabilities** and explicit
+**provider-native capabilities** — with a bounded task manager, secret redaction, and honest
+availability/cancellation reporting. All external provider output is **advisory**.
+
+See the full spec under [`specs/001-multi-llm-orchestrator/`](specs/001-multi-llm-orchestrator/)
+(spec, plan, contracts, capability matrix) and the governing
+[constitution](.specify/memory/constitution.md).
+
+## Requirements
+
+- Node.js 20 LTS
+- Optional real providers (auto-detected; unavailable ones are simply not advertised):
+  - **Codex** — `codex` CLI, authenticated (`codex login`)
+  - **Claude** — `claude` CLI (Claude Code)
+  - **GLM** — HTTP API, `GLM_API_KEY` in the environment
+
+## Build & test
+
+```bash
+npm install
+npm run build
+npm test               # deterministic, credential-free (FakeProvider + fakes)
+npm run lint:boundaries  # enforces core independence (dependency-cruiser)
+INTEGRATION=1 npm test   # + opt-in live availability checks
+INTEGRATION=1 LIVE_LLM=1 npm test   # + real provider round-trips (uses quota)
+```
+
+## Commands (`ai-orch`)
+
+```
+ai-orch help
+ai-orch review|challenge|delegate|consult --provider <id> [--objective <text>] [--access <mode>] [--background]
+ai-orch capabilities [--provider <id>]
+ai-orch native --provider <id> --capability <id> [--input <json>] [--allow-write] [--allow-unredacted] [--background]
+ai-orch workflow rescue  --provider <id> --prompt "<problem>" [--access read-only|workspace-write] [--timeout-ms <n>]
+ai-orch workflow handoff --provider <id> --objective "<text>" [--mode context-only|new-provider-session|native-session-transfer] [--allow-unredacted] [--timeout-ms <n>]
+ai-orch status|result|cancel <taskId>
+```
+
+Every command returns a JSON result envelope or a typed error envelope on stdout; structured,
+secret-safe logs go to stderr. Exit code is `0` on `ok`, `1` otherwise.
+
+## Providers & capability mapping
+
+Common capabilities are portable; native capabilities are provider-specific and invoked only via
+`ai-orch native`. Native sets differ per provider **by design** (no forced parity).
+
+| Provider | Transport | Common | Native (verified) |
+|----------|-----------|--------|-------------------|
+| `codex` | Codex CLI (`codex exec`) | review, challenge, delegate, consult | `apply-diff` (`codex apply`, **write**, requires git repo) |
+| `claude` | Claude CLI (`claude -p`, separate process) | review, challenge, delegate, consult | *(none advertised — pending live native verification)* |
+| `glm` | HTTP API | review, challenge, delegate, consult | *(none advertised)* |
+| `fake` | in-process | review, challenge | deterministic fixtures (testing) |
+
+Common-capability wiring:
+- `review` → `codex exec review` / `claude -p` / GLM chat-completions
+- `challenge` / `consult` / `delegate` → `codex exec` / `claude -p` / GLM with capability-specific
+  instructions; **read-only sandbox by default**, workspace-write only with explicit `--access workspace-write`.
+
+## Orchestrator Workflows
+
+A third layer composes common + native capabilities into bounded, multi-step workflows
+(**provider-agnostic**, resolved via capability discovery). See **[docs/workflows.md](docs/workflows.md)**
+for the full contract. V1 ships two:
+
+- **`rescue`** — `diagnose → propose → apply → verify`. Default read-only; `apply` runs only with
+  explicit `--access workspace-write` **and** a provider-supported write capability (else skipped
+  transparently). Verification is evidence-aware (`not-verified` / `partially-verified` / `verified`)
+  and never fabricated.
+- **`handoff`** — transfers redacted context to another provider, reporting the **achieved mode**
+  (`context-only` / `new-provider-session` / `native-session-transfer`). Context copying is never
+  labelled a session transfer; secrets are never transferred.
+
+All workflow results are advisory. Cancellation/timeouts reuse the single `TaskManager` authority and
+never claim provider-process termination that isn't confirmed.
+
+## Authentication
+
+Secrets are **never** stored in config files. Providers authenticate via their own mechanisms:
+`codex login` (Codex), the Claude Code session (Claude), and `GLM_API_KEY` in the environment (GLM).
+Outbound context and all logs pass a secret-redaction boundary.
+
+## Known limitations & provider asymmetries (V1)
+
+- **No `transfer`/`rescue` native capabilities.** They do not exist in the Codex CLI (0.145.0) — they
+  were `codex-plugin-cc` concepts. They are **not** fabricated. Multi-step behaviors like these will be
+  built as **Orchestrator Workflows** (a separate layer), not as invented provider natives.
+- **Provider output is captured as advisory summary text**, not parsed into structured findings —
+  Codex/Claude structured-output JSON schemas are not yet verified, so we keep the trustworthy fallback.
+- **Cancellation:** neither CLI has a cancel command, so provider-level `/ai:cancel` on a *running*
+  task returns `unsupported` (honest). Timeouts/cancel abort the subprocess via `AbortSignal`; the
+  orchestrator never claims graceful provider termination it cannot confirm.
+- **`codex exec` is slow** (a full agent turn even for trivial prompts); `claude -p` is fast (~5s).
+- **Background** tasks are in-memory and **session-scoped** — valid within one long-lived host session,
+  not across separate one-shot CLI invocations. No durable storage in V1.
+- **GLM** is unavailable unless `GLM_API_KEY` is set; discovery reflects this truthfully.
+
+## Architecture (layers & boundaries)
+
+```
+Host Adapter (Claude Code)  →  Core Orchestrator  →  Providers  →  Transports (CLI/HTTP)
+```
+
+`src/core/**` depends on nothing in `src/providers`, `src/hosts`, or `src/transports` — enforced in CI
+by `dependency-cruiser`. Host ≠ Provider; the core is host- and provider-independent, and contains no
+provider-name branching. See `specs/001-multi-llm-orchestrator/contracts/` for the provider, capability,
+result-envelope, error, and host-command contracts.
