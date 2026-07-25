@@ -37,16 +37,17 @@ All workflow results are **advisory** — never auto-applied or auto-merged.
 ## Rescue
 
 **Purpose**: hand a difficult problem to a provider for independent investigation and, only with
-explicit authorization, remediation — then verify.
+explicit authorization, remediation — then verify with **deterministic evidence**, not opinion.
 
-**Steps** (canonical order): `diagnose → propose → apply → verify`
+**Steps** (canonical order): `diagnose → propose → apply → verify-execution → verify-review`
 
 | Step | Mandatory | Access | Capability |
 |------|-----------|--------|------------|
 | diagnose | yes | read-only | common `delegate` |
 | propose | yes | read-only | common `delegate` |
 | apply | no (optional) | workspace-write | resolves a provider write capability (e.g. native `apply-diff`) |
-| verify | yes | read-only | common `review` |
+| verify-execution | yes | read-only (orchestrator) | **deterministic** — runs configured/detected commands |
+| verify-review | yes | read-only | common `review` (advisory only) |
 
 - **Default read-only.** `apply` runs only when the request is authorized `--access workspace-write`
   **and** the provider actually offers a write/apply capability (resolved via discovery). Otherwise it
@@ -56,15 +57,55 @@ explicit authorization, remediation — then verify.
   missing → skipped. No silent emulation.
 - **Partial results preserved**: a failed mandatory step stops the workflow but earlier step results
   are retained.
-- **Verification is evidence-aware** (in `outputs.verification`), never fabricated:
-  - `not-verified` — proposal only (apply skipped)
-  - `partially-verified` — a change was applied but no deterministic test evidence exists
-  - `verified` — **only** when deterministic evidence is present (`outputs.testEvidence === 'passed'`);
-    a provider merely saying "looks correct" never becomes `verified`.
+- **Deterministic verification** (`outputs.verification`, evidence in `outputs.verificationEvidence`):
+  set purely from real command evidence by `verify-execution`; `verify-review` is advisory and cannot
+  produce or upgrade the verdict. See **Deterministic verification** below.
 - **Transport note**: earlier apparent "Codex latency" was actually a transport bug — the child's
   stdin was left open, so `codex exec` / `claude -p` blocked waiting for stdin/EOF. Fixed by closing
   stdin when nothing is piped. A Codex `consult` now completes in ~7s; a full read-only Codex rescue is
   fast and live-verified. Still pass a generous `--timeout-ms` for multi-step runs.
+
+## Deterministic verification (Rescue)
+
+> **An LLM opinion is not deterministic verification evidence.**
+
+`verify-execution` runs real project commands and produces structured, secret-redacted evidence;
+pass/fail is entirely exit-code driven. `verify-review` (advisory) interprets it but can never set or
+upgrade the verdict.
+
+**Statuses** (`outputs.verification`): `not-verified` · `partially-verified` · `verified`.
+
+**Classification (frozen):**
+- `verified` — **all** resolved commands were executed and passed (exit 0), none cancelled/timed-out.
+- `not-verified` — no command ran, a required command failed, a command was cancelled, or nothing passed.
+- `partially-verified` — some passed and others did not run (incomplete coverage), or a timeout after
+  at least one pass.
+- A required command that **fails** ⇒ `not-verified`. Applying a change with **no** command is **not**
+  evidence ⇒ `not-verified`.
+
+**Evidence** (`VerificationEvidence`): `attempted`, `commandSource`, `overallOutcome`, per-command
+`{ command, workingDirectory, exitCode, outcome, stdoutSummary, stderrSummary, durationMs }`, timing.
+Output is redacted and truncated; full uncontrolled output is not stored.
+
+**Command precedence**: explicit (`--verify-command`, repeatable) → project config
+(`rescueVerification.commands`) → high-confidence detection (`npm test` from a package.json test
+script; `./mvnw test`; `pytest` with pyproject config) → none. **Provider-suggested commands are never
+auto-executed** — they are untrusted advisory text.
+
+**Policy**: `required` (default false), `requireAllCommandsPass` (default true), `continueAfterFailure`
+(default false). `required` + no/failed commands ⇒ the `verify-execution` step fails ⇒ the workflow
+fails (partial results preserved). Verification does **not** require workspace-write — read-only rescue
+can still run and be `verified`.
+
+**Security (bounded, not a sandbox)**: commands run without a shell (argv only, no interpolation of
+provider text); a deny list rejects destructive commands (`rm -rf`, `git reset --hard`, `git clean -fd`,
+`shutdown`, `reboot`, `format`, …) and shell metacharacters; the working directory must be inside the
+workspace; output is redacted and size-limited. Process isolation remains bounded by the host
+environment.
+
+**Timeout & cancellation**: reuse the single `TaskManager` — per-command timeout, step budget, overall
+workflow budget, and cancellation (before/mid command). Cancelled/timed-out verification cannot be
+overwritten by a late process; "stopped waiting" is never reported as process termination.
 
 ## Handoff
 

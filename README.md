@@ -35,7 +35,7 @@ ai-orch help
 ai-orch review|challenge|delegate|consult --provider <id> [--objective <text>] [--access <mode>] [--background]
 ai-orch capabilities [--provider <id>]
 ai-orch native --provider <id> --capability <id> [--input <json>] [--allow-write] [--allow-unredacted] [--background]
-ai-orch workflow rescue  --provider <id> --prompt "<problem>" [--access read-only|workspace-write] [--timeout-ms <n>]
+ai-orch workflow rescue  --provider <id> --prompt "<problem>" [--access read-only|workspace-write] [--verify-command "<cmd>"]... [--verify-required] [--timeout-ms <n>]
 ai-orch workflow handoff --provider <id> --objective "<text>" [--mode context-only|new-provider-session|native-session-transfer] [--allow-unredacted] [--timeout-ms <n>]
 ai-orch status|result|cancel <taskId>
 ```
@@ -66,10 +66,12 @@ A third layer composes common + native capabilities into bounded, multi-step wor
 (**provider-agnostic**, resolved via capability discovery). See **[docs/workflows.md](docs/workflows.md)**
 for the full contract. V1 ships two:
 
-- **`rescue`** — `diagnose → propose → apply → verify`. Default read-only; `apply` runs only with
-  explicit `--access workspace-write` **and** a provider-supported write capability (else skipped
-  transparently). Verification is evidence-aware (`not-verified` / `partially-verified` / `verified`)
-  and never fabricated.
+- **`rescue`** — `diagnose → propose → apply → verify-execution → verify-review`. Default read-only;
+  `apply` runs only with explicit `--access workspace-write` **and** a provider-supported write
+  capability (else skipped transparently). **`verify-execution` runs deterministic commands** (via
+  `--verify-command`, project config, or high-confidence detection) and sets
+  `verification ∈ {not-verified, partially-verified, verified}` from **evidence, not opinion** — the
+  advisory `verify-review` can't override it. **An LLM opinion is not verification evidence.**
 - **`handoff`** — transfers redacted context to another provider, reporting the **achieved mode**
   (`context-only` / `new-provider-session` / `native-session-transfer`). Context copying is never
   labelled a session transfer; secrets are never transferred.

@@ -83,6 +83,20 @@ Concrete (deferred) enrichment this unlocks: a Codex-specific handoff/session ad
 to a **seeded, resumable** `new-provider-session` (reading the Claude JSONL, restricted to
 `~/.claude/projects`). Still not `native-session-transfer`. Not implemented in this pass.
 
+## Rescue deterministic verification (live, 2026-07-25)
+
+- **Claude read-only rescue + `--verify-command "node --version"`** → `verify-execution` ran the real
+  command (exit 0, stdout `v20.20.2` captured in evidence), yielding `verification: verified` **from the
+  command, not the LLM**; `verify-review` (advisory) did not produce the verdict. 52s.
+- **Codex workspace-write rescue in a disposable git repo** (failing `node test.js`) → **truthfully
+  blocked**: `apply` (`codex apply`) failed because our read-only `propose` (a separate `codex exec`
+  session) left **no applicable diff** for `codex apply` to pick up (session-coupling limitation, not an
+  orchestration failure). The pipeline behaved correctly — apply failed transparently (optional →
+  continue), `verify-execution` ran the real test (exit 1) → honest `not-verified`, workflow completed.
+- **Bug found + fixed live**: the workflow engine did not pass `execContext.hasGitRepository`, so
+  `apply-diff` (which `requiresGitRepository`) was blocked by `PROVIDER_NATIVE_RUNTIME_REQUIREMENT_MISSING`.
+  The engine now derives `hasWorkspace`/`hasGitRepository` from the workspace root.
+
 ## Cross-cutting decisions
 
 - All real providers implement `getRuntimeAvailability()` truthfully (installed? authed? version? git-repo? capability-specific).
