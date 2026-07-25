@@ -1,0 +1,136 @@
+import type { AccessMode, CapabilityType, ExecutionMode } from '../capabilities/types.js';
+import type { OrchestratorErrorJSON } from '../errors/orchestrator-error.js';
+import type { NativeExecContext } from '../providers/native-dispatcher.js';
+import type { ExecutionIdentity, OrchestratorResult } from '../results/result.js';
+
+export type WorkflowStatus =
+  | 'completed'
+  | 'failed'
+  | 'stopped'
+  | 'timed_out'
+  | 'cancelled';
+
+export type StepStatus = 'completed' | 'skipped' | 'failed' | 'cancelled' | 'timed_out';
+
+/** Frozen vocabulary of structured skip reasons (Workflow V1). */
+export type SkipReason =
+  | 'capability-unavailable'
+  | 'write-not-authorized'
+  | 'provider-unavailable'
+  | 'workflow-cancelled'
+  | 'timeout-budget-exhausted';
+
+export const SKIP_REASONS: readonly SkipReason[] = [
+  'capability-unavailable',
+  'write-not-authorized',
+  'provider-unavailable',
+  'workflow-cancelled',
+  'timeout-budget-exhausted',
+];
+
+export const WORKFLOW_STATUSES: readonly WorkflowStatus[] = [
+  'completed',
+  'failed',
+  'stopped',
+  'timed_out',
+  'cancelled',
+];
+
+export const STEP_STATUSES: readonly StepStatus[] = [
+  'completed',
+  'skipped',
+  'failed',
+  'cancelled',
+  'timed_out',
+];
+
+/** What a step sends to its capability, derived from accumulated workflow context. */
+export interface StepInput {
+  objective?: string;
+  input?: unknown;
+  nativeContext?: unknown;
+}
+
+/** Capabilities actually available on the selected provider (from discovery, ids only). */
+export interface AvailableCapabilities {
+  common: string[];
+  native: string[];
+}
+
+export interface ResolvedCapability {
+  capabilityType: CapabilityType;
+  capabilityId: string;
+}
+
+export interface WorkflowStep {
+  id: string;
+  capabilityType: CapabilityType;
+  capabilityId: string;
+  /** Access this step needs; default read-only. Write requires workflow authorization. */
+  accessMode?: AccessMode;
+  /** If the capability is unavailable or access insufficient: skip when true, fail when false. */
+  optional?: boolean;
+  /**
+   * Optional: pick the effective capability from what the provider actually offers (by id,
+   * never by provider name). Returns undefined when no supported capability exists. Enables
+   * provider-agnostic steps like "apply a fix using whatever write capability this provider has".
+   */
+  resolveCapability?(available: AvailableCapabilities): ResolvedCapability | undefined;
+  /** Pure: derive the step request from accumulated context. */
+  prepare(ctx: WorkflowContext): StepInput;
+  /** Pure: fold the step result back into context for later steps. */
+  interpret?(result: OrchestratorResult, ctx: WorkflowContext): void;
+}
+
+export interface WorkflowDefinition {
+  id: string;
+  description: string;
+  steps: WorkflowStep[];
+  defaultAccessMode?: AccessMode;
+}
+
+export interface WorkflowContext {
+  workflowId: string;
+  providerId: string;
+  objective: string;
+  authorizedAccess: AccessMode;
+  executionMode: ExecutionMode;
+  data: Record<string, unknown>;
+  stepResults: StepResult[];
+}
+
+export interface WorkflowRequest {
+  workflowId: string;
+  providerId: string;
+  objective: string;
+  accessMode?: AccessMode;
+  executionMode?: ExecutionMode;
+  timeoutMs?: number;
+  allowUnredacted?: boolean;
+  execContext?: NativeExecContext;
+}
+
+export interface StepResult {
+  stepId: string;
+  capabilityType: CapabilityType;
+  capabilityId: string;
+  status: StepStatus;
+  summary?: string;
+  skipReason?: SkipReason;
+  error?: OrchestratorErrorJSON;
+}
+
+export interface WorkflowResult {
+  workflowId: string;
+  provider: string;
+  status: WorkflowStatus;
+  steps: StepResult[];
+  summary: string;
+  /** Workflow-specific interpretation outputs (e.g. Rescue verification evidence). */
+  outputs?: Record<string, unknown>;
+  metadata: {
+    execution: ExecutionIdentity;
+    durationMs: number;
+    advisory: true;
+  };
+}
