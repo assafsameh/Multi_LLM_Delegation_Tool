@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
 import { isWriteAccess } from '../capabilities/access-policy.js';
 import type { CapabilityDiscovery } from '../capabilities/capability-discovery.js';
 import type { CommonCapabilityEngine } from '../capabilities/common-engine.js';
@@ -10,6 +12,13 @@ import type { ProviderRegistry } from '../providers/provider-registry.js';
 import type { OrchestratorResult } from '../results/result.js';
 import type { TaskManager } from '../tasks/task-manager.js';
 import { resolveTimeout } from '../tasks/timeout.js';
+import type { OrchestratorConfig } from '../config/config-schema.js';
+import {
+  resolveVerificationCommands,
+  type DetectionResult,
+} from '../verification/command-resolver.js';
+import { classifyVerification, type VerificationEvidence } from '../verification/evidence.js';
+import type { VerificationEngine } from '../verification/verification-engine.js';
 import type { WorkflowRegistry } from './workflow-registry.js';
 import type {
   SkipReason,
@@ -31,6 +40,11 @@ export interface WorkflowEngineDeps {
   taskManager: TaskManager;
   host: string;
   primaryAgent: string;
+  /** Optional deterministic verification (for verification steps). */
+  verification?: VerificationEngine;
+  workspaceRoot?: string;
+  config?: OrchestratorConfig;
+  detect?: () => DetectionResult;
 }
 
 /**
@@ -89,6 +103,69 @@ export class WorkflowEngine {
         ctx.stepResults.push(this.skipped(step, 'timeout-budget-exhausted'));
         status = 'timed_out';
         break;
+      }
+
+      if (step.kind === 'verification') {
+        const stepTaskId = randomUUID();
+        const runPromise = this.runVerification(ctx, request, remaining, stepTaskId);
+        runPromise.catch(() => undefined);
+        const raced = await Promise.race([
+          runPromise.then((evidence) => ({ aborted: false as const, evidence })),
+          abortSignalPromise(signal),
+        ]);
+
+        if (raced.aborted) {
+          await this.deps.taskManager.cancel(stepTaskId).catch(() => undefined);
+          ctx.data.verification = 'not-verified';
+          ctx.stepResults.push({
+            stepId: step.id,
+            capabilityType: step.capabilityType,
+            capabilityId: step.capabilityId,
+            status: 'cancelled',
+            summary: 'verification cancelled',
+          });
+          status = 'cancelled';
+          break;
+        }
+
+        const evidence = raced.evidence;
+        ctx.data.verificationEvidence = evidence;
+        const level = classifyVerification(evidence);
+        ctx.data.verification = level;
+        const required = request.verification?.required === true;
+        if (evidence.overallOutcome === 'cancelled') {
+          ctx.stepResults.push({
+            stepId: step.id,
+            capabilityType: step.capabilityType,
+            capabilityId: step.capabilityId,
+            status: 'cancelled',
+            summary: 'verification cancelled',
+          });
+          status = 'cancelled';
+          break;
+        }
+        if (required && level !== 'verified') {
+          ctx.stepResults.push({
+            stepId: step.id,
+            capabilityType: step.capabilityType,
+            capabilityId: step.capabilityId,
+            status: 'failed',
+            error: new OrchestratorError(
+              'TASK_FAILED',
+              `Required verification not satisfied (${level}${evidence.reason ? `: ${evidence.reason}` : ''})`,
+            ).toJSON(),
+          });
+          status = 'failed';
+          break;
+        }
+        ctx.stepResults.push({
+          stepId: step.id,
+          capabilityType: step.capabilityType,
+          capabilityId: step.capabilityId,
+          status: 'completed',
+          summary: `verification: ${level} (${evidence.overallOutcome})`,
+        });
+        continue;
       }
 
       // Resolve the effective capability from what the provider actually offers (by id,
@@ -226,7 +303,7 @@ export class WorkflowEngine {
     request: WorkflowRequest,
     taskId: string,
   ): Promise<OrchestratorResult> {
-    const input = step.prepare(ctx);
+    const input = step.prepare?.(ctx) ?? {};
     if (capabilityType === 'common') {
       return this.deps.common.run({
         taskId,
@@ -238,6 +315,9 @@ export class WorkflowEngine {
         timeoutMs: remainingMs,
       });
     }
+    // Supply native runtime facts derived from the workspace (e.g. git repo present),
+    // merged under any caller-provided execContext.
+    const execContext = { ...this.baseExecContext(), ...(request.execContext ?? {}) };
     return this.deps.native.run({
       taskId,
       providerId: ctx.providerId,
@@ -248,7 +328,52 @@ export class WorkflowEngine {
       timeoutMs: remainingMs,
       ...(input.nativeContext !== undefined ? { nativeContext: input.nativeContext } : {}),
       ...(request.allowUnredacted !== undefined ? { allowUnredacted: request.allowUnredacted } : {}),
-      ...(request.execContext ? { execContext: request.execContext } : {}),
+      execContext,
+    });
+  }
+
+  private baseExecContext(): { hasWorkspace?: boolean; hasGitRepository?: boolean } {
+    if (this.deps.workspaceRoot === undefined) return {};
+    return {
+      hasWorkspace: true,
+      hasGitRepository: existsSync(path.join(this.deps.workspaceRoot, '.git')),
+    };
+  }
+
+  private runVerification(
+    ctx: WorkflowContext,
+    request: WorkflowRequest,
+    remainingMs: number,
+    stepTaskId: string,
+  ): Promise<VerificationEvidence> {
+    if (!this.deps.verification || this.deps.workspaceRoot === undefined) {
+      return Promise.resolve({
+        attempted: false,
+        commandSource: 'none',
+        commands: [],
+        overallOutcome: 'not_run',
+        reason: 'verification-engine-unavailable',
+      });
+    }
+    const resolved = resolveVerificationCommands({
+      ...(request.verification?.commands ? { explicit: request.verification.commands } : {}),
+      ...(this.deps.config?.rescueVerification?.commands
+        ? { configCommands: this.deps.config.rescueVerification.commands }
+        : {}),
+      ...(this.deps.detect ? { detect: this.deps.detect } : {}),
+    });
+    return this.deps.verification.run({
+      providerId: ctx.providerId,
+      commands: resolved.commands,
+      source: resolved.source,
+      timeoutMs: remainingMs,
+      taskId: stepTaskId,
+      ...(request.verification?.continueAfterFailure !== undefined
+        ? { continueAfterFailure: request.verification.continueAfterFailure }
+        : {}),
+      ...(request.verification?.perCommandTimeoutMs !== undefined
+        ? { perCommandTimeoutMs: request.verification.perCommandTimeoutMs }
+        : {}),
     });
   }
 
@@ -289,6 +414,15 @@ type StepOutcome =
   | { kind: 'result'; result: OrchestratorResult }
   | { kind: 'error'; error: unknown }
   | { kind: 'aborted' };
+
+/** Resolves only when the signal aborts (never resolves without a signal). */
+function abortSignalPromise(signal?: AbortSignal): Promise<{ aborted: true }> {
+  if (!signal) return new Promise<{ aborted: true }>(() => undefined);
+  if (signal.aborted) return Promise.resolve({ aborted: true });
+  return new Promise((resolve) =>
+    signal.addEventListener('abort', () => resolve({ aborted: true }), { once: true }),
+  );
+}
 
 /** Resolves with the step result/error, or 'aborted' if the signal fires first. */
 function raceAbort(runPromise: Promise<OrchestratorResult>, signal?: AbortSignal): Promise<StepOutcome> {

@@ -35,6 +35,12 @@ export const ConfigSchema = z.object({
       providerLimits: z.record(z.string(), z.number().int().positive()).optional(),
     })
     .default({ maxConcurrent: 4 }),
+  rescueVerification: z
+    .object({
+      commands: z.array(z.string()).default([]),
+      required: z.boolean().optional(),
+    })
+    .optional(),
 });
 
 export type OrchestratorConfig = z.infer<typeof ConfigSchema>;

@@ -54,25 +54,25 @@ export const rescueWorkflow: WorkflowDefinition = {
       },
     },
     {
-      id: 'verify',
+      // Deterministic: runs configured/detected checks. Sets ctx.data.verification purely
+      // from command evidence — never from an LLM opinion.
+      id: 'verify-execution',
+      kind: 'verification',
+      capabilityType: 'native',
+      capabilityId: 'verify-execution',
+    },
+    {
+      // Advisory: interprets diagnosis + evidence. It CANNOT change ctx.data.verification
+      // (already set deterministically) and cannot upgrade a not-verified/partial result.
+      id: 'verify-review',
       capabilityType: 'common',
       capabilityId: 'review',
       prepare: (ctx) => ({
-        objective: `Review the current state and report whether the problem is resolved. Report only evidenced outcomes — do not fabricate success.\n\nProblem:\n${ctx.objective}`,
+        objective: `Review whether the problem is resolved. Deterministic verification already ran and its verdict is authoritative: '${String(ctx.data.verification)}' (outcome: ${((ctx.data.verificationEvidence as { overallOutcome?: string } | undefined)?.overallOutcome) ?? 'n/a'}). Report only evidenced outcomes — do not claim success beyond the deterministic verdict.\n\nProblem:\n${ctx.objective}`,
       }),
       interpret: (result, ctx) => {
-        ctx.data.verificationReview = result.summary ?? '';
-        // Evidence-aware: V1 gathers NO deterministic test evidence, so we never claim
-        // 'verified' from an LLM opinion alone. A real change applied ⇒ 'partially-verified';
-        // proposal-only (apply skipped) ⇒ 'not-verified'. 'verified' requires deterministic
-        // evidence a future step would supply (e.g. ctx.data.testEvidence === 'passed').
-        const applied = typeof ctx.data.applied === 'string' && (ctx.data.applied as string).length > 0;
-        ctx.data.verification =
-          ctx.data.testEvidence === 'passed'
-            ? 'verified'
-            : applied
-              ? 'partially-verified'
-              : 'not-verified';
+        // Advisory only — must NOT set or upgrade ctx.data.verification.
+        ctx.data.reviewNote = result.summary ?? '';
       },
     },
   ],

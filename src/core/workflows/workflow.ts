@@ -64,6 +64,8 @@ export interface ResolvedCapability {
 
 export interface WorkflowStep {
   id: string;
+  /** 'capability' (default) runs a provider capability; 'verification' runs deterministic checks. */
+  kind?: 'capability' | 'verification';
   capabilityType: CapabilityType;
   capabilityId: string;
   /** Access this step needs; default read-only. Write requires workflow authorization. */
@@ -76,8 +78,8 @@ export interface WorkflowStep {
    * provider-agnostic steps like "apply a fix using whatever write capability this provider has".
    */
   resolveCapability?(available: AvailableCapabilities): ResolvedCapability | undefined;
-  /** Pure: derive the step request from accumulated context. */
-  prepare(ctx: WorkflowContext): StepInput;
+  /** Pure: derive the step request from accumulated context. Optional for verification steps. */
+  prepare?(ctx: WorkflowContext): StepInput;
   /** Pure: fold the step result back into context for later steps. */
   interpret?(result: OrchestratorResult, ctx: WorkflowContext): void;
 }
@@ -99,6 +101,13 @@ export interface WorkflowContext {
   stepResults: StepResult[];
 }
 
+export interface WorkflowVerificationRequest {
+  required?: boolean;
+  commands?: string[];
+  continueAfterFailure?: boolean;
+  perCommandTimeoutMs?: number;
+}
+
 export interface WorkflowRequest {
   workflowId: string;
   providerId: string;
@@ -108,6 +117,7 @@ export interface WorkflowRequest {
   timeoutMs?: number;
   allowUnredacted?: boolean;
   execContext?: NativeExecContext;
+  verification?: WorkflowVerificationRequest;
 }
 
 export interface StepResult {

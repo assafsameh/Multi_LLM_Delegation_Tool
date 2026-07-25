@@ -9,6 +9,9 @@ import { HandoffEngine } from '../../core/workflows/handoff-engine.js';
 import { WorkflowEngine } from '../../core/workflows/workflow-engine.js';
 import { WorkflowRegistry } from '../../core/workflows/workflow-registry.js';
 import { registerBuiltinWorkflows } from '../../core/workflows/definitions/index.js';
+import { VerificationEngine } from '../../core/verification/verification-engine.js';
+import { ExecaProcessRunner, type ProcessRunner } from '../../core/verification/process-runner.js';
+import { detectProjectCommand, nodeWorkspaceFs } from '../../core/verification/command-resolver.js';
 import { runCapabilitiesCommand } from '../../cli/capabilities-command.js';
 import { runCommonCommand } from '../../cli/common-commands.js';
 import { runNativeCommand } from '../../cli/native-command.js';
@@ -21,6 +24,10 @@ export interface ClaudeCodeHostOptions {
   host?: string;
   primaryAgent?: string;
   logger?: Logger;
+  /** Root the verification runner is confined to (default process.cwd()). */
+  workspaceRoot?: string;
+  /** Injectable process runner for deterministic tests (default ExecaProcessRunner). */
+  processRunner?: ProcessRunner;
 }
 
 export type HostOutput = { ok: boolean; [key: string]: unknown };
@@ -72,6 +79,13 @@ export class ClaudeCodeHost {
 
     const workflows = new WorkflowRegistry();
     registerBuiltinWorkflows(workflows);
+    const workspaceRoot = options.workspaceRoot ?? process.cwd();
+    const verification = new VerificationEngine(options.processRunner ?? new ExecaProcessRunner(), {
+      taskManager: this.taskManager,
+      workspaceRoot,
+      host,
+      primaryAgent,
+    });
     this.workflowEngine = new WorkflowEngine({
       workflows,
       providers: options.registry,
@@ -79,8 +93,12 @@ export class ClaudeCodeHost {
       common: this.common,
       native: this.native,
       taskManager: this.taskManager,
+      verification,
+      workspaceRoot,
+      detect: () => detectProjectCommand(nodeWorkspaceFs(workspaceRoot)),
       host,
       primaryAgent,
+      ...(options.config ? { config: options.config } : {}),
     });
     this.handoffEngine = new HandoffEngine({
       providers: options.registry,
@@ -117,7 +135,7 @@ export class ClaudeCodeHost {
             capabilities: '/ai:capabilities [--provider <id>]',
             native: '/ai:native --provider <id> --capability <id> [--input <json>] [--allow-write] [--allow-unredacted] [--background]',
             workflowRescue:
-              '/ai:workflow rescue --provider <id> --prompt "<problem>" [--access read-only|workspace-write] [--timeout-ms <n>]',
+              '/ai:workflow rescue --provider <id> --prompt "<problem>" [--access read-only|workspace-write] [--verify-command "<cmd>"]... [--verify-required] [--verify-continue-after-failure] [--timeout-ms <n>]',
             workflowHandoff:
               '/ai:workflow handoff --provider <id> --objective "<text>" [--mode context-only|new-provider-session|native-session-transfer] [--allow-unredacted] [--timeout-ms <n>]',
             task: '/ai:<status|result|cancel> <taskId>',
@@ -125,6 +143,7 @@ export class ClaudeCodeHost {
           safety: {
             defaultAccess: 'read-only; workspace-write requires explicit --access workspace-write',
             rescueApply: 'apply step runs only with explicit workspace-write authorization AND a provider-supported write capability; otherwise skipped transparently',
+            rescueVerification: 'verify-execution runs deterministic commands (exit-code driven); an LLM opinion is not verification evidence and can never produce or upgrade "verified"',
             handoffTransfer: 'native-session-transfer is reported only when a provider advertises a native session-import capability; context copying is never labelled a session transfer',
             cancellation: 'a workflow that stops waiting does NOT imply the provider process was terminated unless confirmed',
           },
