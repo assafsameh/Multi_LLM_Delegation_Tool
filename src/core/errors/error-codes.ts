@@ -1,0 +1,40 @@
+/** All orchestrator error codes (contracts/error-model.md). */
+export const ERROR_CODES = [
+  // Common
+  'PROVIDER_NOT_FOUND',
+  'PROVIDER_DISABLED',
+  'PROVIDER_UNAVAILABLE',
+  'PROVIDER_AUTH_FAILED',
+  'PROVIDER_CAPABILITY_UNSUPPORTED',
+  'PROVIDER_EXECUTION_FAILED',
+  'INVALID_CONFIGURATION',
+  'INVALID_TASK',
+  'CONTEXT_TOO_LARGE',
+  'TASK_NOT_FOUND',
+  'TASK_FAILED',
+  'TASK_TIMED_OUT',
+  'TASK_CANCELLED',
+  'CANCELLATION_NOT_SUPPORTED',
+  'HOST_INTEGRATION_ERROR',
+  'INDEPENDENT_EXECUTION_UNAVAILABLE',
+  'WORKFLOW_NOT_FOUND',
+  // Native
+  'PROVIDER_NATIVE_CAPABILITY_NOT_FOUND',
+  'PROVIDER_NATIVE_CAPABILITY_UNSUPPORTED',
+  'PROVIDER_NATIVE_CAPABILITY_UNAVAILABLE',
+  'PROVIDER_NATIVE_INPUT_INVALID',
+  'PROVIDER_NATIVE_RUNTIME_REQUIREMENT_MISSING',
+] as const;
+
+export type ErrorCode = (typeof ERROR_CODES)[number];
+
+/** Codes eligible for bounded retry (transient). All others are non-retriable. */
+export const RETRIABLE_CODES: ReadonlySet<ErrorCode> = new Set([
+  'PROVIDER_UNAVAILABLE',
+  'PROVIDER_EXECUTION_FAILED',
+  'PROVIDER_NATIVE_CAPABILITY_UNAVAILABLE',
+]);
+
+export function isRetriable(code: ErrorCode): boolean {
+  return RETRIABLE_CODES.has(code);
+}

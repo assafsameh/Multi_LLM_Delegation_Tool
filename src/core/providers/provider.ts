@@ -1,0 +1,95 @@
+import type {
+  AccessMode,
+  CommonCapabilityId,
+  ExecutionMode,
+} from '../capabilities/types.js';
+import type { NativeCapabilityDescriptor } from '../capabilities/native-capability.js';
+import type { Finding } from '../results/finding.js';
+
+/** What a provider advertises (FR-014: only currently-available entries). */
+export interface ProviderCapabilities {
+  common: CommonCapabilityId[];
+  native: NativeCapabilityDescriptor[];
+}
+
+export interface ProviderHealth {
+  providerId: string;
+  available: boolean;
+  reason?: string;
+}
+
+export interface TaskContext {
+  objective: string;
+  diff?: string;
+  changedFiles?: string[];
+  relevantTests?: string;
+  specs?: string;
+  architectureDocs?: string;
+  testFailures?: string;
+  priorFindings?: string;
+}
+
+export interface CommonCapabilityRequest {
+  taskId: string;
+  type: CommonCapabilityId;
+  providerId: string;
+  objective: string;
+  context: TaskContext;
+  executionMode: ExecutionMode;
+  accessMode: AccessMode;
+  timeoutMs: number;
+  /** Abort signal from the TaskManager; providers that spawn processes SHOULD honor it. */
+  signal?: AbortSignal;
+}
+
+export interface NativeCapabilityRequest {
+  taskId: string;
+  providerId: string;
+  capabilityId: string;
+  input: unknown;
+  /** Optional provider-specific context, already through the redaction boundary. */
+  context?: unknown;
+  executionMode: ExecutionMode;
+  timeoutMs: number;
+  /** Abort signal from the TaskManager; providers that spawn processes SHOULD honor it. */
+  signal?: AbortSignal;
+}
+
+/** Raw provider output, before normalization into the common envelope. */
+export interface ProviderResponse {
+  summary?: string;
+  findings?: Finding[];
+  nativeResult?: unknown;
+  providerStatus?: unknown;
+}
+
+/**
+ * Advertised capability ids that are NOT currently available in this runtime
+ * (e.g. missing CLI version, transport, or authentication). Reported by the provider
+ * because only it knows its runtime; discovery uses it to avoid false advertisement
+ * (FR-014).
+ */
+export interface RuntimeAvailability {
+  commonUnavailable?: string[];
+  nativeUnavailable?: string[];
+}
+
+/** Cancellation outcomes are distinct and MUST NOT be conflated (FR-025). */
+export type CancelResult =
+  | { outcome: 'waiting-stopped' }
+  | { outcome: 'requested' }
+  | { outcome: 'accepted' }
+  | { outcome: 'process-terminated' }
+  | { outcome: 'unsupported' };
+
+/** Minimal base contract implemented by every provider (contracts/provider-contract.md). */
+export interface LlmProvider {
+  readonly id: string;
+  getCapabilities(): ProviderCapabilities;
+  healthCheck(): Promise<ProviderHealth>;
+  /** Optional: report advertised capabilities that are currently unavailable (FR-014). */
+  getRuntimeAvailability?(): Promise<RuntimeAvailability>;
+  executeCommon(req: CommonCapabilityRequest): Promise<ProviderResponse>;
+  executeNative?(req: NativeCapabilityRequest): Promise<ProviderResponse>;
+  cancel?(taskId: string): Promise<CancelResult>;
+}
