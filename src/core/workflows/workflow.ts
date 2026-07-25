@@ -93,6 +93,8 @@ export interface WorkflowDefinition {
 
 export interface WorkflowContext {
   workflowId: string;
+  /** Opaque id identifying this workflow run, carried to providers for session affinity. */
+  workflowRunId: string;
   providerId: string;
   objective: string;
   authorizedAccess: AccessMode;

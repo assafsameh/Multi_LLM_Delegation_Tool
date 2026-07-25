@@ -81,6 +81,7 @@ export class WorkflowEngine {
 
     const ctx: WorkflowContext = {
       workflowId: def.id,
+      workflowRunId: randomUUID(),
       providerId: request.providerId,
       objective: request.objective,
       authorizedAccess,
@@ -313,6 +314,7 @@ export class WorkflowEngine {
         accessMode,
         executionMode: 'foreground',
         timeoutMs: remainingMs,
+        workflowRunId: ctx.workflowRunId,
       });
     }
     // Supply native runtime facts derived from the workspace (e.g. git repo present),
@@ -326,6 +328,7 @@ export class WorkflowEngine {
       allowWrite: isWriteAccess(accessMode),
       executionMode: 'foreground',
       timeoutMs: remainingMs,
+      workflowRunId: ctx.workflowRunId,
       ...(input.nativeContext !== undefined ? { nativeContext: input.nativeContext } : {}),
       ...(request.allowUnredacted !== undefined ? { allowUnredacted: request.allowUnredacted } : {}),
       execContext,

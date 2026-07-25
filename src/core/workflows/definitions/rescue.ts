@@ -41,10 +41,13 @@ export const rescueWorkflow: WorkflowDefinition = {
       optional: true,
       accessMode: 'workspace-write',
       // Resolve a real write/apply capability the provider actually offers (by id, not name).
+      // Prefer a session-coupled apply (same provider session as propose) when advertised.
       resolveCapability: (available) =>
-        available.native.includes('apply-diff')
-          ? { capabilityType: 'native', capabilityId: 'apply-diff' }
-          : undefined,
+        available.native.includes('session-apply')
+          ? { capabilityType: 'native', capabilityId: 'session-apply' }
+          : available.native.includes('apply-diff')
+            ? { capabilityType: 'native', capabilityId: 'apply-diff' }
+            : undefined,
       prepare: (ctx) => ({
         input: {},
         objective: `Apply the proposed fix.\n\n${ctx.data.proposal ?? ''}`,

@@ -40,6 +40,11 @@ export interface CommonCapabilityRequest {
   timeoutMs: number;
   /** Abort signal from the TaskManager; providers that spawn processes SHOULD honor it. */
   signal?: AbortSignal;
+  /**
+   * Opaque per-workflow-run id. Providers MAY use it for provider-native session affinity
+   * (e.g. Codex thread reuse). The orchestrator never interprets it.
+   */
+  workflowRunId?: string;
 }
 
 export interface NativeCapabilityRequest {
@@ -53,6 +58,8 @@ export interface NativeCapabilityRequest {
   timeoutMs: number;
   /** Abort signal from the TaskManager; providers that spawn processes SHOULD honor it. */
   signal?: AbortSignal;
+  /** Opaque per-workflow-run id for provider-native session affinity (see CommonCapabilityRequest). */
+  workflowRunId?: string;
 }
 
 /** Raw provider output, before normalization into the common envelope. */

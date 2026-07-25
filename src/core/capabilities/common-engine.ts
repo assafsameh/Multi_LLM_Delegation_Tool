@@ -34,6 +34,7 @@ export interface RunCommonParams {
   timeoutMs?: number;
   reusesPrimarySession?: boolean;
   taskId?: string;
+  workflowRunId?: string;
 }
 
 /**
@@ -105,6 +106,7 @@ export class CommonCapabilityEngine {
       executionMode,
       accessMode,
       timeoutMs,
+      ...(params.workflowRunId !== undefined ? { workflowRunId: params.workflowRunId } : {}),
     };
 
     const write = isWriteAccess(accessMode);

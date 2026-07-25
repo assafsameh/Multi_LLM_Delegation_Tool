@@ -35,6 +35,7 @@ export interface RunNativeParams {
   reusesPrimarySession?: boolean;
   timeoutMs?: number;
   taskId?: string;
+  workflowRunId?: string;
 }
 
 /**
@@ -112,6 +113,7 @@ export class NativeCapabilityEngine {
       ...(preparedContext !== undefined ? { context: preparedContext } : {}),
       executionMode,
       timeoutMs,
+      ...(params.workflowRunId !== undefined ? { workflowRunId: params.workflowRunId } : {}),
     };
 
     const executeNative = provider.executeNative.bind(provider);
