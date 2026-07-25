@@ -1,0 +1,30 @@
+{
+  "name": "multi-llm-orchestrator",
+  "version": "0.1.0",
+  "description": "Provider-agnostic Multi-LLM review, delegation & native capability orchestrator",
+  "type": "module",
+  "bin": {
+    "ai-orch": "./dist/cli/bin.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "lint": "eslint .",
+    "lint:boundaries": "depcruise src --config .dependency-cruiser.cjs"
+  },
+  "dependencies": {
+    "execa": "^9.5.1",
+    "pino": "^9.5.0",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "dependency-cruiser": "^16.4.0",
+    "typescript": "^5.6.0",
+    "vitest": "^2.1.0"
+  }
+}

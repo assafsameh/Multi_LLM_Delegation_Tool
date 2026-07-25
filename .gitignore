@@ -1,0 +1,9 @@
+node_modules/
+dist/
+*.log
+.env
+.env.*
+coverage/
+
+# Installed spec-kit agent skills (tooling, may hold local state) — not project source.
+.claude/
