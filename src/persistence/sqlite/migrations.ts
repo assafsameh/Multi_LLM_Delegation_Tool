@@ -2,7 +2,7 @@ import { OrchestratorError } from '../../core/errors/orchestrator-error.js';
 import type { SqliteDatabase } from './driver.js';
 
 /** Current durable-schema version. Bump + add a migration step when the schema changes. */
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 /**
  * A run is stored as one row: queryable columns plus a full redacted-JSON `data` blob
@@ -34,6 +34,16 @@ CREATE TABLE IF NOT EXISTS tasks (
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks (status);
 `;
 
+/** V2: add queryable/atomic execution-lease columns (Safe Mid-Workflow Resume V1). The full
+ * lease object still lives in the `data` blob; these columns make lease acquisition a single
+ * atomic conditional UPDATE and make resume attempts queryable. */
+const V2 = `
+ALTER TABLE workflow_runs ADD COLUMN lease_owner TEXT;
+ALTER TABLE workflow_runs ADD COLUMN lease_expires_at TEXT;
+ALTER TABLE workflow_runs ADD COLUMN resume_attempt INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS idx_runs_lease ON workflow_runs (lease_owner);
+`;
+
 /**
  * Initializes or migrates the schema transactionally. Fails safely (never drops data) when
  * the on-disk schema is newer than this build supports.
@@ -56,9 +66,14 @@ export function migrate(db: SqliteDatabase): void {
   const apply = db.transaction(() => {
     if (current === 0) {
       db.exec(V1);
+      db.exec(V2);
       db.prepare('INSERT INTO schema_meta (version) VALUES (?)').run(SCHEMA_VERSION);
+      return;
     }
-    // Future: incremental steps for 1 -> 2, etc.
+    if (current === 1) {
+      db.exec(V2);
+      db.prepare('UPDATE schema_meta SET version = ?').run(SCHEMA_VERSION);
+    }
   });
   apply();
 }
