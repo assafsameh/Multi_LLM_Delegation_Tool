@@ -21,6 +21,7 @@ import { classifyVerification, type VerificationEvidence } from '../verification
 import type { VerificationEngine } from '../verification/verification-engine.js';
 import type { WorkflowRunStore } from '../persistence/workflow-run-store.js';
 import { RunPersister } from './run-persister.js';
+import { computeWorkflowFingerprint } from './resume/workflow-fingerprint.js';
 import type { WorkflowRegistry } from './workflow-registry.js';
 import type {
   SkipReason,
@@ -106,6 +107,8 @@ export class WorkflowEngine {
       ...(request.retryOfWorkflowRunId !== undefined
         ? { retryOfWorkflowRunId: request.retryOfWorkflowRunId }
         : {}),
+      workflowDefinitionVersion: def.version ?? 1,
+      workflowDefinitionFingerprint: computeWorkflowFingerprint(def),
     });
 
     const start = Date.now();

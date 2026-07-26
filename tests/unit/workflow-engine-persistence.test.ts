@@ -102,6 +102,15 @@ describe('WorkflowEngine run persistence', () => {
     expect(runStore.getRun(mid.workflowRunId)!.status).toBe('completed');
   });
 
+  it('persists the workflow definition version and fingerprint at run start', async () => {
+    const { engine, runStore } = setup();
+    const res = await engine.run({ workflowId: 'two', providerId: 'capable', objective: 'x' });
+    const run = runStore.getRun(res.workflowRunId)!;
+    expect(run.workflowDefinitionVersion).toBe(1);
+    expect(typeof run.workflowDefinitionFingerprint).toBe('string');
+    expect(run.workflowDefinitionFingerprint!.length).toBeGreaterThan(0);
+  });
+
   it('works unchanged when no runStore is configured', async () => {
     const providers = new ProviderRegistry();
     providers.register(new CapableProvider({}));

@@ -16,6 +16,8 @@ export interface RunPersisterSeed {
   input: unknown;
   attempt: number;
   retryOfWorkflowRunId?: string;
+  workflowDefinitionVersion?: number;
+  workflowDefinitionFingerprint?: string;
 }
 
 /**
@@ -46,6 +48,12 @@ export class RunPersister {
       updatedAt: at,
       ...(seed.retryOfWorkflowRunId !== undefined
         ? { retryOfWorkflowRunId: seed.retryOfWorkflowRunId }
+        : {}),
+      ...(seed.workflowDefinitionVersion !== undefined
+        ? { workflowDefinitionVersion: seed.workflowDefinitionVersion }
+        : {}),
+      ...(seed.workflowDefinitionFingerprint !== undefined
+        ? { workflowDefinitionFingerprint: seed.workflowDefinitionFingerprint }
         : {}),
     };
     store.createRun(this.run);
