@@ -41,6 +41,27 @@ export const ConfigSchema = z.object({
       required: z.boolean().optional(),
     })
     .optional(),
+  taskStore: z
+    .object({
+      type: z.enum(['memory', 'sqlite']).default('memory'),
+      sqlite: z.object({ path: z.string().min(1) }).optional(),
+      retention: z
+        .object({
+          maxCompletedAgeDays: z.number().int().nonnegative().optional(),
+          maxRecords: z.number().int().nonnegative().optional(),
+        })
+        .default({ maxCompletedAgeDays: 30, maxRecords: 10_000 }),
+    })
+    .default({ type: 'memory', retention: { maxCompletedAgeDays: 30, maxRecords: 10_000 } })
+    .superRefine((val, ctx) => {
+      if (val.type === 'sqlite' && !val.sqlite?.path) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'taskStore.sqlite.path is required when taskStore.type is "sqlite"',
+          path: ['sqlite', 'path'],
+        });
+      }
+    }),
 });
 
 export type OrchestratorConfig = z.infer<typeof ConfigSchema>;

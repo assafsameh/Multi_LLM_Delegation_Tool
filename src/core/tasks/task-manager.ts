@@ -121,6 +121,10 @@ export class TaskManager {
     if (status === 'queued') record.queuedAt = Date.now();
     if (status === 'running' && record.startedAt === undefined) record.startedAt = Date.now();
     if (TERMINAL_STATUSES.has(status)) record.endedAt = Date.now();
+    // Durable write-through: persist the record (with any result/error/cancellation set just
+    // before this transition) so lifecycle state survives a host restart. For the in-memory
+    // store this re-sets the same reference (a no-op); for a durable store it writes to disk.
+    this.store.set(record);
     this.log('task.transition', { taskId: id, status });
     return record;
   }

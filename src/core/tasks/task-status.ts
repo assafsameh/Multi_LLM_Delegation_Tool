@@ -18,6 +18,10 @@ export interface TaskRecord {
   error?: OrchestratorError;
   /** Provider cancellation outcome, when the task was cancelled. */
   cancellation?: string;
+  /** Set by durable startup recovery when a non-terminal task is classified `interrupted`. */
+  interruptionReason?: string;
+  /** Workflow run this task belongs to, when it is a workflow step (for persistence lineage). */
+  workflowRunId?: string;
 }
 
 /** Terminal statuses (no further transitions). */
@@ -26,6 +30,7 @@ export const TERMINAL_STATUSES: ReadonlySet<TaskStatus> = new Set<TaskStatus>([
   'failed',
   'timed_out',
   'cancelled',
+  'interrupted',
 ]);
 
 /** Deterministic lifecycle: allowed next states for each status. */
@@ -38,6 +43,8 @@ export const VALID_TRANSITIONS: Readonly<Record<TaskStatus, readonly TaskStatus[
   failed: [],
   timed_out: [],
   cancelled: [],
+  // Recovery-only classification; never a live transition target.
+  interrupted: [],
 };
 
 export function isValidTransition(from: TaskStatus, to: TaskStatus): boolean {

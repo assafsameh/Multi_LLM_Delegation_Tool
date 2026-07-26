@@ -19,6 +19,8 @@ export const TASK_STATUSES = [
   'failed',
   'timed_out',
   'cancelled',
+  // Recovery-only: set by durable startup recovery, never by the live TaskManager.
+  'interrupted',
 ] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];
 
