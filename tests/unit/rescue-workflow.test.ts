@@ -150,4 +150,13 @@ describe('Rescue workflow', () => {
     expect(res.steps[0]!.status).toBe('cancelled');
     expect(provider.commonCalls).toEqual(['delegate']); // propose/verify never ran
   });
+
+  it('declares resume policies matching the safe-resume matrix', () => {
+    const byId = Object.fromEntries(rescueWorkflow.steps.map((s) => [s.id, s.resume]));
+    expect(rescueWorkflow.version).toBe(1);
+    expect(byId['diagnose']).toEqual({ resumability: 'restartable', idempotency: 'idempotent', writeBehavior: 'read-only' });
+    expect(byId['apply']).toEqual({ resumability: 'manual-review', idempotency: 'non-idempotent', writeBehavior: 'workspace-write' });
+    expect(byId['verify-execution']).toEqual({ resumability: 'restartable', idempotency: 'idempotent', writeBehavior: 'read-only' });
+    expect(byId['verify-review']).toEqual({ resumability: 'restartable', idempotency: 'idempotent', writeBehavior: 'read-only' });
+  });
 });
