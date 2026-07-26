@@ -216,6 +216,30 @@ The durable schema was bumped from v1 to v2 to support resume metadata and execu
 - A database whose schema version is newer than this build refuses to open, failing safely
   without data loss.
 
+## Enabling Durable Persistence (`AI_ORCH_DB`)
+
+Workflow recovery and resume require durable persistence that survives a host restart. The
+`ai-orch` CLI uses **in-memory** persistence by default — nothing is written to disk and no
+run survives the process exiting. To enable durable SQLite persistence, set `AI_ORCH_DB` to an
+**absolute** database path before invoking the CLI:
+
+```bash
+export AI_ORCH_DB=/absolute/path/to/orchestrator.db
+ai-orch workflow rescue --provider codex --prompt "..."
+# ...later, in a new process on the same DB:
+ai-orch workflow inspect <runId>
+ai-orch workflow resume <runId>
+```
+
+- When `AI_ORCH_DB` is **unset**, the CLI keeps its in-memory default (unchanged behavior);
+  `list`/`inspect`/`resume`/`resolve-interruption` have no durable runs to act on.
+- When `AI_ORCH_DB` is set, the SQLite file (and its WAL sidecars) is created on first use, the
+  schema is migrated to the current version, and the connection is closed cleanly on exit.
+- All `ai-orch` invocations that must see the same runs (the crashing run, the post-restart
+  recovery, and the explicit `resume`) must share the same `AI_ORCH_DB` value.
+- Recovery still never auto-resumes: a fresh invocation only reclassifies unfinished runs as
+  `interrupted` and derives their assessment.
+
 ## CLI Command Reference
 
 ```
@@ -265,8 +289,9 @@ live credentials, NOT for automated CI pipelines.
 # A disposable git repo to avoid polluting real projects
 mkdir /tmp/resume-test-repo && cd /tmp/resume-test-repo && git init && git commit --allow-empty -m "init"
 
-# A temporary SQLite DB
-export ORCH_DB=/tmp/resume-test-$(date +%s).db
+# A temporary SQLite DB. AI_ORCH_DB is REQUIRED — it is how the ai-orch CLI enables durable
+# persistence; without it the CLI is in-memory and nothing survives the kill/restart.
+export AI_ORCH_DB=/tmp/resume-test-$(date +%s).db
 
 # A real provider must be available (codex or claude)
 export PROVIDER=codex   # or: claude
@@ -344,14 +369,14 @@ npx ai-orch workflow resume $RUN_ID --access workspace-write
 ```bash
 # Seed an interrupted run (from scenario 1 or 2)
 # Then hold the lease with a fake owner directly via SQLite:
-sqlite3 $ORCH_DB "UPDATE workflow_runs SET status='interrupted', lease_owner='fake-owner', lease_expires_at=datetime('now', '+60 seconds') WHERE workflow_run_id='$RUN_ID'"
+sqlite3 $AI_ORCH_DB "UPDATE workflow_runs SET status='interrupted', lease_owner='fake-owner', lease_expires_at=datetime('now', '+60 seconds') WHERE workflow_run_id='$RUN_ID'"
 
 # Attempt resume:
 npx ai-orch workflow resume $RUN_ID
 # Expected: { ok: false, error: { code: "WORKFLOW_ALREADY_ACTIVE" } }
 
 # After the lease expires (wait 60s) or clear it:
-sqlite3 $ORCH_DB "UPDATE workflow_runs SET status='interrupted', lease_owner=NULL, lease_expires_at=NULL WHERE workflow_run_id='$RUN_ID'"
+sqlite3 $AI_ORCH_DB "UPDATE workflow_runs SET status='interrupted', lease_owner=NULL, lease_expires_at=NULL WHERE workflow_run_id='$RUN_ID'"
 npx ai-orch workflow resume $RUN_ID
 # Expected: resumption succeeds
 ```
