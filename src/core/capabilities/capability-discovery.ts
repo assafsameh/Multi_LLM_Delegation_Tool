@@ -77,21 +77,27 @@ export class CapabilityDiscovery {
     // Disabled or unhealthy providers advertise nothing — capabilities are not
     // available (FR-014). The provider itself is still listed with its state.
     if (!enabled) {
-      return { id: provider.id, enabled: false, available: false, common: [], native: [], ...(provider.auth ? { auth: provider.auth } : {}) };
+      return {
+        id: provider.id,
+        enabled: false,
+        available: false,
+        common: [],
+        native: [],
+        ...(provider.auth ? { auth: provider.auth } : {}),
+      };
     }
 
     const health = await provider.healthCheck();
     if (!health.available) {
-      const down: ProviderDiscovery = {
+      return {
         id: provider.id,
         enabled: true,
         available: false,
         common: [],
         native: [],
+        ...(health.reason !== undefined ? { reason: health.reason } : {}),
+        ...(provider.auth ? { auth: provider.auth } : {}),
       };
-      if (health.reason !== undefined) down.reason = health.reason;
-      if (provider.auth) down.auth = provider.auth;
-      return down;
     }
 
     const availability = (await provider.getRuntimeAvailability?.()) ?? {};

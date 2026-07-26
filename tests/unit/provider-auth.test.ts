@@ -37,4 +37,12 @@ describe('provider auth descriptor via discovery', () => {
     expect(out.available).toBe(false);
     expect(out.auth).toEqual({ kind: 'env', envVar: 'NEEDS_KEY' });
   });
+
+  it('surfaces the auth descriptor even when the provider is disabled', async () => {
+    const reg = new ProviderRegistry();
+    reg.register(new FakeProvider(), { enabled: false });
+    const out = await new CapabilityDiscovery(reg).discoverProvider('fake');
+    expect(out.enabled).toBe(false);
+    expect(out.auth).toEqual({ kind: 'session' });
+  });
 });
