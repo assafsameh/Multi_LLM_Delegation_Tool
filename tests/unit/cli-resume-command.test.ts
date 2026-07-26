@@ -240,6 +240,62 @@ describe('workflow resume command', () => {
   });
 });
 
+/**
+ * Fix 1a: requiresWriteAuthorization must NOT be redacted in inspect output.
+ * Fix 1b: resolve-interruption must return a full run view (workflowRunId + steps).
+ */
+describe('workflow inspect — requiresWriteAuthorization not redacted (fix §21)', () => {
+  it('exposes requiresWriteAuthorization as boolean true in top-level and resumeAssessment', async () => {
+    // Seed a run interrupted at propose, with apply (write step) still ahead.
+    // This ensures requiresWriteAuthorization = true in the assessment.
+    const dbPath = path.join(tmpDir('orch-rwa-'), 'orchestrator.db');
+    const workspaceRoot = tmpDir('orch-ws-rwa-');
+    const p = openPersistence({ type: 'sqlite', sqlite: { path: dbPath } });
+    p.runStore.createRun(
+      makeRun({
+        workflowRunId: 'rwa-run',
+        workflowId: 'rescue',
+        providerId: 'capable',
+        status: 'interrupted',
+        interruptionReason: 'host-restarted',
+        workflowDefinitionVersion: 1,
+        workflowDefinitionFingerprint: rescueFp,
+        input: { objective: 'fix the bug' },
+        steps: [
+          makeStep({ stepId: 'diagnose', status: 'completed', summary: 'found it' }),
+          makeStep({ stepId: 'propose', status: 'interrupted', interruptionReason: 'host-restarted' }),
+        ],
+        // Pre-attach a resume assessment so inspect surfaces it (mirrors what recovery does).
+        resumeAssessment: {
+          status: 'resumable',
+          resumeFromStepId: 'propose',
+          reasonCode: 'INTERRUPTED_READ_ONLY_STEP',
+          requiresWriteAuthorization: true, // apply is still ahead
+          providerSessionReuseAllowed: false,
+          assessedAt: '2026-07-26T00:00:00.000Z',
+        },
+      }),
+    );
+    p.close();
+
+    const host = makeHost(dbPath, workspaceRoot);
+    const inspected = (await host.dispatch('workflow', ['inspect', 'rwa-run'])) as {
+      ok: boolean;
+      run: {
+        requiresWriteAuthorization?: unknown;
+        resumeAssessment?: { requiresWriteAuthorization?: unknown };
+      };
+    };
+
+    expect(inspected.ok).toBe(true);
+    // Both must be the boolean true, NOT the redacted placeholder string.
+    expect(inspected.run.requiresWriteAuthorization).toBe(true);
+    expect(inspected.run.resumeAssessment?.requiresWriteAuthorization).toBe(true);
+
+    host.close();
+  });
+});
+
 describe('workflow resolve-interruption command', () => {
   it('flips apply to completed when --write-outcome applied with --evidence provided', async () => {
     const dbPath = path.join(tmpDir('orch-resolve-'), 'orchestrator.db');
@@ -331,6 +387,42 @@ describe('workflow resolve-interruption command', () => {
     ])) as { ok: boolean; error: { code: string } };
     expect(result.ok).toBe(false);
     expect(result.error.code).toBe('INVALID_TASK');
+
+    host.close();
+  });
+
+  /**
+   * Fix 1b: resolve-interruption must return a full run view (workflowRunId + steps present),
+   * consistent with the redact/view convention used by other commands.
+   */
+  it('returns a full run view (workflowRunId and steps) not a hand-built stub (fix §21)', async () => {
+    const dbPath = path.join(tmpDir('orch-resolve5-'), 'orchestrator.db');
+    const workspaceRoot = tmpDir('orch-ws11-');
+    seedWriteUnknownRun(dbPath, 'resolve-fullview');
+
+    const host = makeHost(dbPath, workspaceRoot);
+    const result = (await host.dispatch('workflow', [
+      'resolve-interruption',
+      'resolve-fullview',
+      '--write-outcome',
+      'applied',
+      '--evidence',
+      'git diff shows the change',
+    ])) as {
+      ok: boolean;
+      run: {
+        workflowRunId?: string;
+        steps?: { stepId: string; status: string }[];
+        status?: string;
+      };
+    };
+
+    expect(result.ok).toBe(true);
+    // Full run view: workflowRunId and steps must be present (not a hand-built stub).
+    expect(result.run.workflowRunId).toBe('resolve-fullview');
+    expect(Array.isArray(result.run.steps)).toBe(true);
+    // Status must be surfaced.
+    expect(typeof result.run.status).toBe('string');
 
     host.close();
   });

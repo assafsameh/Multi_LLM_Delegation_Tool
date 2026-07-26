@@ -3,6 +3,7 @@ import { ACCESS_MODES, type AccessMode } from '../core/capabilities/types.js';
 import { assessResume } from '../core/workflows/resume/resume-assessment.js';
 import { buildResumePlan } from '../core/workflows/resume/resume-planner.js';
 import { resolveInterruptedWrite } from '../core/workflows/resume/resolve-interruption.js';
+import { runView } from './persistence-commands.js';
 import type { WorkflowRunStore } from '../core/persistence/workflow-run-store.js';
 import type { WorkflowRegistry } from '../core/workflows/workflow-registry.js';
 import type { WorkflowEngine } from '../core/workflows/workflow-engine.js';
@@ -108,7 +109,7 @@ export function runResolveInterruptionCommand(
       ownerId: deps.leaseOwnerId,
     });
     deps.runStore.updateRun(resolved);
-    return { ok: true, run: { workflowRunId: resolved.workflowRunId, resolution: resolved.resolution } };
+    return { ok: true, run: runView(resolved) };
   } catch (e) {
     return fail(e);
   }
