@@ -9,6 +9,8 @@ export type WorkflowStatus =
   | 'stopped'
   | 'timed_out'
   | 'cancelled'
+  // Live transitional state during an explicit resume (interrupted → resuming → running → terminal).
+  | 'resuming'
   // Recovery-only: set by durable startup recovery, never by the live engine.
   | 'interrupted';
 
@@ -20,6 +22,17 @@ export type StepStatus =
   | 'timed_out'
   // Recovery-only: a step that was mid-flight when the host lifecycle ended.
   | 'interrupted';
+
+/** Resume safety classification for a single step (Safe Mid-Workflow Resume V1). */
+export type StepResumability = 'restartable' | 'skip-if-completed' | 'manual-review' | 'never-resume';
+export type StepIdempotency = 'idempotent' | 'non-idempotent' | 'unknown';
+export type StepWriteBehavior = 'read-only' | 'workspace-write' | 'external-side-effect';
+
+export interface WorkflowStepResumePolicy {
+  resumability: StepResumability;
+  idempotency: StepIdempotency;
+  writeBehavior: StepWriteBehavior;
+}
 
 /** Frozen vocabulary of structured skip reasons (Workflow V1). */
 export type SkipReason =
@@ -38,12 +51,7 @@ export const SKIP_REASONS: readonly SkipReason[] = [
 ];
 
 export const WORKFLOW_STATUSES: readonly WorkflowStatus[] = [
-  'completed',
-  'failed',
-  'stopped',
-  'timed_out',
-  'cancelled',
-  'interrupted',
+  'completed', 'failed', 'stopped', 'timed_out', 'cancelled', 'resuming', 'interrupted',
 ];
 
 export const STEP_STATUSES: readonly StepStatus[] = [
@@ -93,6 +101,8 @@ export interface WorkflowStep {
   prepare?(ctx: WorkflowContext): StepInput;
   /** Pure: fold the step result back into context for later steps. */
   interpret?(result: OrchestratorResult, ctx: WorkflowContext): void;
+  /** Explicit resume safety classification. When omitted, derived conservatively from accessMode/kind. */
+  resume?: WorkflowStepResumePolicy;
 }
 
 export interface WorkflowDefinition {
@@ -100,6 +110,8 @@ export interface WorkflowDefinition {
   description: string;
   steps: WorkflowStep[];
   defaultAccessMode?: AccessMode;
+  /** Definition version; bump on any resume-incompatible change. Defaults to 1. */
+  version?: number;
 }
 
 export interface WorkflowContext {

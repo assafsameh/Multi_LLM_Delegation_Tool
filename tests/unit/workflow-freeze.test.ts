@@ -32,6 +32,7 @@ function setup(provider: LlmProvider, defs: WorkflowDefinition[]) {
 describe('Workflow V1 frozen vocabulary', () => {
   // v0.2.0: `interrupted` added as a recovery-only status (Durable Task Persistence V1).
   // It is set exclusively by durable startup recovery — the live engine never emits it.
+  // v0.3.0: `resuming` added as a live transitional status (Safe Mid-Workflow Resume V1).
   it('freezes the workflow status set', () => {
     expect(WORKFLOW_STATUSES).toEqual([
       'completed',
@@ -39,6 +40,7 @@ describe('Workflow V1 frozen vocabulary', () => {
       'stopped',
       'timed_out',
       'cancelled',
+      'resuming',
       'interrupted',
     ]);
   });
