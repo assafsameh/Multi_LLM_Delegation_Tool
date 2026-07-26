@@ -20,8 +20,12 @@ import {
 import { classifyVerification, type VerificationEvidence } from '../verification/evidence.js';
 import type { VerificationEngine } from '../verification/verification-engine.js';
 import type { WorkflowRunStore } from '../persistence/workflow-run-store.js';
+import type { PersistedWorkflowStep } from '../persistence/records.js';
+import type { LeaseManager } from '../persistence/lease.js';
 import { RunPersister } from './run-persister.js';
 import { computeWorkflowFingerprint } from './resume/workflow-fingerprint.js';
+import { assessResume } from './resume/resume-assessment.js';
+import { buildResumePlan } from './resume/resume-planner.js';
 import type { WorkflowRegistry } from './workflow-registry.js';
 import type {
   SkipReason,
@@ -47,6 +51,10 @@ export interface WorkflowEngineDeps {
   verification?: VerificationEngine;
   /** Optional durable run store; when present, run state survives host restarts. */
   runStore?: WorkflowRunStore;
+  /** Optional lease manager (single-host double-resume guard); required for resume(). */
+  leaseManager?: LeaseManager;
+  /** Owner id for leases acquired by this engine instance. */
+  leaseOwnerId?: string;
   workspaceRoot?: string;
   config?: OrchestratorConfig;
   detect?: () => DetectionResult;
@@ -97,25 +105,53 @@ export class WorkflowEngine {
       stepResults: [],
     };
 
-    const persister = new RunPersister(this.deps.runStore, {
-      workflowRunId,
-      workflowId: def.id,
-      providerId: request.providerId,
-      accessMode: authorizedAccess,
-      input: this.persistedInput(request),
-      attempt,
-      ...(request.retryOfWorkflowRunId !== undefined
-        ? { retryOfWorkflowRunId: request.retryOfWorkflowRunId }
-        : {}),
-      workflowDefinitionVersion: def.version ?? 1,
-      workflowDefinitionFingerprint: computeWorkflowFingerprint(def),
-    });
+    const persister = request.resumeFrom
+      ? RunPersister.forResume(this.deps.runStore!, {
+          run: this.deps.runStore!.getRun(workflowRunId)!,
+          resumeFromStepId: request.resumeFrom.fromStepId,
+          reasonCode: request.resumeFrom.reasonCode,
+          ownerId: request.resumeFrom.ownerId,
+        })
+      : new RunPersister(this.deps.runStore, {
+          workflowRunId,
+          workflowId: def.id,
+          providerId: request.providerId,
+          accessMode: authorizedAccess,
+          input: this.persistedInput(request),
+          attempt,
+          ...(request.retryOfWorkflowRunId !== undefined
+            ? { retryOfWorkflowRunId: request.retryOfWorkflowRunId }
+            : {}),
+          workflowDefinitionVersion: def.version ?? 1,
+          workflowDefinitionFingerprint: computeWorkflowFingerprint(def),
+        });
+
+    if (request.resumeFrom) {
+      Object.assign(ctx.data, request.resumeFrom.seededData);
+      for (const s of request.resumeFrom.preserved) {
+        ctx.stepResults.push({
+          stepId: s.stepId,
+          capabilityType: s.capabilityType ?? 'common',
+          capabilityId: s.capabilityId ?? '',
+          status: s.status === 'skipped' ? 'skipped' : 'completed',
+          ...(s.summary !== undefined ? { summary: s.summary } : {}),
+          ...(s.skipReason !== undefined ? { skipReason: s.skipReason as SkipReason } : {}),
+        });
+      }
+    }
 
     const start = Date.now();
     const deadline = start + resolveTimeout({ executionMode, taskTimeoutMs: request.timeoutMs });
     let status: WorkflowStatus = 'completed';
 
     for (const step of def.steps) {
+      if (request.resumeFrom?.preserved.some((p) => p.stepId === step.id)) {
+        continue;
+      }
+      // Heartbeat: renew the lease at each step boundary during a resume.
+      if (request.resumeFrom) {
+        this.deps.leaseManager?.renew(workflowRunId, request.resumeFrom.ownerId);
+      }
       if (signal?.aborted) {
         status = 'cancelled';
         break;
@@ -320,6 +356,107 @@ export class WorkflowEngine {
       ...(Object.keys(ctx.data).length > 0 ? { outputs: ctx.data } : {}),
       metadata: { execution, durationMs: Date.now() - start, advisory: true },
     };
+  }
+
+  /**
+   * Explicitly resume an interrupted run — continues the SAME run from the next safe step.
+   * Never called at startup. Re-validates the assessment immediately, acquires an execution
+   * lease (double-resume guard), enforces fresh write authorization, then executes from the
+   * resume point reusing preserved completed-step outputs. Retry (new run) is unaffected.
+   */
+  async resume(
+    workflowRunId: string,
+    opts: { accessMode?: AccessMode; timeoutMs?: number } = {},
+  ): Promise<WorkflowResult> {
+    if (!this.deps.runStore || !this.deps.leaseManager) {
+      throw new OrchestratorError(
+        'INVALID_CONFIGURATION',
+        'Resume requires a durable run store and lease manager',
+      );
+    }
+    const runStore = this.deps.runStore;
+    const leaseManager = this.deps.leaseManager;
+    const ownerId = this.deps.leaseOwnerId ?? 'engine';
+
+    const existing = runStore.getRun(workflowRunId);
+    if (!existing) throw new OrchestratorError('INVALID_TASK', `Unknown workflow run '${workflowRunId}'`);
+    // A run in 'resuming' is already leased/executing (another owner) — the double-resume guard.
+    if (existing.status === 'resuming') {
+      throw new OrchestratorError('WORKFLOW_ALREADY_ACTIVE', `Run '${workflowRunId}' is already being resumed`);
+    }
+    if (existing.status !== 'interrupted') {
+      throw new OrchestratorError(
+        'WORKFLOW_NOT_INTERRUPTED',
+        `Run '${workflowRunId}' is not interrupted (status '${existing.status}')`,
+      );
+    }
+    const def = this.deps.workflows.require(existing.workflowId);
+
+    // Re-validate immediately (guards against stale plans).
+    const assessment = assessResume(existing, def);
+    if (assessment.status === 'requires-review') {
+      throw new OrchestratorError(
+        'WORKFLOW_REQUIRES_REVIEW',
+        `Run '${workflowRunId}' requires review (${assessment.reasonCode})`,
+        assessment,
+      );
+    }
+    if (assessment.status !== 'resumable') {
+      const code = assessment.reasonCode === 'WORKFLOW_DEFINITION_CHANGED'
+        ? 'WORKFLOW_DEFINITION_CHANGED'
+        : 'WORKFLOW_NOT_RESUMABLE';
+      throw new OrchestratorError(
+        code,
+        `Run '${workflowRunId}' is not resumable (${assessment.reasonCode})`,
+        assessment,
+      );
+    }
+    const plan = buildResumePlan(existing, def, assessment);
+
+    // Fresh authorization: a remaining write step requires explicit workspace-write now.
+    const authorizedAccess: AccessMode = opts.accessMode ?? 'read-only';
+    if (assessment.requiresWriteAuthorization && !isWriteAccess(authorizedAccess)) {
+      throw new OrchestratorError(
+        'RESUME_AUTHORIZATION_REQUIRED',
+        `Resuming run '${workflowRunId}' needs explicit --access workspace-write`,
+        assessment,
+      );
+    }
+
+    // Atomically acquire the lease (interrupted -> resuming). Fails if another owner holds it.
+    const leased = leaseManager.acquire(workflowRunId, ownerId);
+    if (!leased) {
+      throw new OrchestratorError('WORKFLOW_ALREADY_ACTIVE', `Run '${workflowRunId}' is already being resumed`);
+    }
+
+    try {
+      const preserved = existing.steps.filter((s) => plan.preservedStepIds.includes(s.stepId));
+      const seededData = (existing.output as Record<string, unknown> | undefined) ?? {};
+      const input = existing.input as { objective: string; verification?: unknown };
+      const request: WorkflowRequest = {
+        workflowId: existing.workflowId,
+        providerId: existing.providerId!,
+        objective: input.objective,
+        accessMode: authorizedAccess,
+        ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
+        ...(input.verification !== undefined
+          ? { verification: input.verification as NonNullable<WorkflowRequest['verification']> }
+          : {}),
+        workflowRunId,
+        attempt: existing.attempt,
+        resumeFrom: {
+          fromStepId: plan.resumeFromStepId,
+          reasonCode: plan.reasonCode,
+          preserved,
+          seededData,
+          ownerId,
+        },
+      };
+      return await this.run(request);
+    } finally {
+      // Terminal state persisted by run(); clear the lease (crash would leave it to expire).
+      leaseManager.release(workflowRunId, ownerId);
+    }
   }
 
   /** Minimal, reusable-on-retry validated input persisted with the run. */

@@ -149,6 +149,14 @@ export interface WorkflowRequest {
   attempt?: number;
   /** Links a retry to the run it re-attempts. */
   retryOfWorkflowRunId?: string;
+  /** Present only for resume: continue an existing run from a given step. */
+  resumeFrom?: {
+    fromStepId: string;
+    reasonCode: import('./resume/resume-types.js').ResumeReasonCode;
+    preserved: import('../persistence/records.js').PersistedWorkflowStep[];
+    seededData: Record<string, unknown>;
+    ownerId: string;
+  };
 }
 
 export interface StepResult {
