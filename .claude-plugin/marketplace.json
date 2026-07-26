@@ -1,0 +1,11 @@
+{
+  "name": "multi-llm-orchestrator",
+  "owner": { "name": "Sameh Assaf", "email": "assaf.sameh@gmail.com" },
+  "plugins": [
+    {
+      "name": "ai",
+      "source": "./",
+      "description": "Multi-LLM Orchestrator plugin (ai-orch engine): /ai:review, /ai:delegate, /ai:rescue, /ai:handoff, /ai:capabilities, /ai:setup."
+    }
+  ]
+}
