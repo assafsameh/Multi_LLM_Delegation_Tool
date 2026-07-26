@@ -7,6 +7,11 @@ import type {
   ProviderCapabilities,
   ProviderHealth,
 } from '../../src/core/providers/provider.js';
+import { CodexProvider } from '../../src/providers/codex/codex-provider.js';
+import { ClaudeProvider } from '../../src/providers/claude/claude-provider.js';
+import { GlmProvider } from '../../src/providers/glm/glm-provider.js';
+import { ExecaCliRunner } from '../../src/transports/cli/cli-runner.js';
+import { FetchHttpTransport } from '../../src/transports/http/http-transport.js';
 
 describe('provider auth descriptor via discovery', () => {
   it('surfaces the auth descriptor for an available provider', async () => {
@@ -44,5 +49,22 @@ describe('provider auth descriptor via discovery', () => {
     const out = await new CapabilityDiscovery(reg).discoverProvider('fake');
     expect(out.enabled).toBe(false);
     expect(out.auth).toEqual({ kind: 'session' });
+  });
+});
+
+describe('real provider auth descriptors', () => {
+  it('codex authenticates via cli-login (codex login)', () => {
+    const p = new CodexProvider(new ExecaCliRunner('codex'));
+    expect(p.auth).toEqual({ kind: 'cli-login', setupCommand: 'codex login' });
+  });
+
+  it('claude authenticates via the current session', () => {
+    const p = new ClaudeProvider(new ExecaCliRunner('claude'));
+    expect(p.auth).toEqual({ kind: 'session' });
+  });
+
+  it('glm authenticates via the GLM_API_KEY environment variable', () => {
+    const p = new GlmProvider(new FetchHttpTransport());
+    expect(p.auth).toEqual({ kind: 'env', envVar: 'GLM_API_KEY' });
   });
 });

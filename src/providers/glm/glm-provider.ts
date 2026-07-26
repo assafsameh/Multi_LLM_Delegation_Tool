@@ -28,6 +28,7 @@ export interface GlmProviderOptions {
  */
 export class GlmProvider implements LlmProvider {
   readonly id = 'glm';
+  readonly auth = { kind: 'env' as const, envVar: 'GLM_API_KEY' };
 
   private readonly capabilities: ProviderCapabilities = { common: [...COMMON], native: [] };
   private readonly baseUrl: string;
