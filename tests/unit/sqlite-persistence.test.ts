@@ -5,6 +5,8 @@ import path from 'node:path';
 import { openPersistence } from '../../src/persistence/open-persistence.js';
 import { SCHEMA_VERSION } from '../../src/persistence/sqlite/migrations.js';
 import { openDatabase } from '../../src/persistence/sqlite/driver.js';
+import { migrate } from '../../src/persistence/sqlite/migrations.js';
+import { SqliteWorkflowRunStore } from '../../src/persistence/sqlite/sqlite-workflow-run-store.js';
 import { OrchestratorError } from '../../src/core/errors/orchestrator-error.js';
 import type { TaskRecord } from '../../src/core/tasks/task-status.js';
 import type { CommonTask } from '../../src/core/tasks/common-task.js';
@@ -110,5 +112,31 @@ describe('SQLite durable persistence', () => {
     p.runStore.createRun(makeRun({ workflowRunId: 'r1' }));
     expect(p.runStore.getRun('r1')).toBeDefined();
     p.close();
+  });
+});
+
+describe('SqliteWorkflowRunStore leases (atomic)', () => {
+  it('acquires exactly once under contention and reclaims after expiry', () => {
+    const dbPath = tmpDbPath();
+    const db = openDatabase(dbPath);
+    migrate(db);
+    const store = new SqliteWorkflowRunStore(db);
+    store.createRun(makeRun({ workflowRunId: 'r', status: 'interrupted' }));
+
+    const first = store.tryAcquireLease('r', 'A', 1000, 60_000);
+    const second = store.tryAcquireLease('r', 'B', 1000, 60_000);
+    expect(first).toBeDefined();
+    expect(second).toBeUndefined();
+    // renew by owner, reject non-owner
+    expect(store.renewLease('r', 'A', 1100, 60_000)).toBe(true);
+    expect(store.renewLease('r', 'B', 1100, 60_000)).toBe(false);
+    // expiry -> put back to interrupted (as recovery would) and reclaim
+    // Use time past the renewed expiry (1100 + 60_000 = 61100, so 61101 > expiry).
+    const run = store.getRun('r')!; run.status = 'interrupted'; store.updateRun(run);
+    expect(store.tryAcquireLease('r', 'B', 1100 + 60_001, 60_000)).toBeDefined();
+    store.releaseLease('r', 'B');
+    expect(store.getRun('r')!.lease).toBeUndefined();
+
+    db.close();
   });
 });

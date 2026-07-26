@@ -1,6 +1,7 @@
 import type { PersistedWorkflowRun } from '../../core/persistence/records.js';
-import { redactForStorage } from '../../core/persistence/serialization.js';
+import { redactForStorage, isoAt } from '../../core/persistence/serialization.js';
 import type { RunFilter, WorkflowRunStore } from '../../core/persistence/workflow-run-store.js';
+import type { RunLease } from '../../core/workflows/resume/resume-types.js';
 import type { SqliteDatabase } from './driver.js';
 
 /**
@@ -23,11 +24,12 @@ export class SqliteWorkflowRunStore implements WorkflowRunStore {
     const safe = redactForStorage(run);
     this.db
       .prepare(
-        `INSERT INTO workflow_runs (workflow_run_id, workflow_id, status, retry_of, created_at, updated_at, data)
-         VALUES (@id, @workflowId, @status, @retryOf, @createdAt, @updatedAt, @data)
+        `INSERT INTO workflow_runs (workflow_run_id, workflow_id, status, retry_of, created_at, updated_at, data, lease_owner, lease_expires_at, resume_attempt)
+         VALUES (@id, @workflowId, @status, @retryOf, @createdAt, @updatedAt, @data, @leaseOwner, @leaseExpiresAt, @resumeAttempt)
          ON CONFLICT(workflow_run_id) DO UPDATE SET
            workflow_id=@workflowId, status=@status, retry_of=@retryOf,
-           updated_at=@updatedAt, data=@data`,
+           updated_at=@updatedAt, data=@data,
+           lease_owner=@leaseOwner, lease_expires_at=@leaseExpiresAt, resume_attempt=@resumeAttempt`,
       )
       .run({
         id: safe.workflowRunId,
@@ -37,6 +39,9 @@ export class SqliteWorkflowRunStore implements WorkflowRunStore {
         createdAt: safe.createdAt,
         updatedAt: safe.updatedAt,
         data: JSON.stringify(safe),
+        leaseOwner: safe.lease?.ownerId ?? null,
+        leaseExpiresAt: safe.lease?.expiresAt ?? null,
+        resumeAttempt: safe.resumeAttempt ?? 0,
       });
   }
 
@@ -63,15 +68,43 @@ export class SqliteWorkflowRunStore implements WorkflowRunStore {
     this.db.prepare('DELETE FROM workflow_runs WHERE workflow_run_id = ?').run(workflowRunId);
   }
 
-  tryAcquireLease(_id: string, _ownerId: string, _nowMs: number, _durationMs: number): import('../../core/persistence/records.js').PersistedWorkflowRun | undefined {
-    throw new Error('tryAcquireLease: not yet implemented — will be added in Task 2.3');
+  tryAcquireLease(id: string, ownerId: string, nowMs: number, durationMs: number): PersistedWorkflowRun | undefined {
+    const at = isoAt(nowMs);
+    const expiresAt = isoAt(nowMs + durationMs);
+    const nowIso = isoAt(nowMs);
+    const acquire = this.db.transaction(() => {
+      // Atomic: only when interrupted AND (no lease OR expired).
+      const res = this.db
+        .prepare(
+          `UPDATE workflow_runs SET status='resuming', lease_owner=@owner, lease_expires_at=@expiresAt, updated_at=@at
+             WHERE workflow_run_id=@id AND status='interrupted'
+               AND (lease_owner IS NULL OR lease_expires_at < @now)`,
+        )
+        .run({ id, owner: ownerId, expiresAt, at, now: nowIso });
+      if (res.changes !== 1) return undefined;
+      // Reflect the lease + status inside the JSON blob too (source of truth for full object).
+      const run = this.getRun(id)!;
+      const lease: RunLease = { ownerId, acquiredAt: at, heartbeatAt: at, expiresAt };
+      const updated: PersistedWorkflowRun = { ...run, status: 'resuming', lease, updatedAt: at };
+      this.upsert(updated);
+      return updated;
+    });
+    return acquire();
   }
 
-  renewLease(_id: string, _ownerId: string, _nowMs: number, _durationMs: number): boolean {
-    throw new Error('renewLease: not yet implemented — will be added in Task 2.3');
+  renewLease(id: string, ownerId: string, nowMs: number, durationMs: number): boolean {
+    const run = this.getRun(id);
+    if (!run || run.lease?.ownerId !== ownerId) return false;
+    const at = isoAt(nowMs);
+    const expiresAt = isoAt(nowMs + durationMs);
+    this.upsert({ ...run, lease: { ...run.lease, heartbeatAt: at, expiresAt }, updatedAt: at });
+    return true;
   }
 
-  releaseLease(_id: string, _ownerId: string): void {
-    throw new Error('releaseLease: not yet implemented — will be added in Task 2.3');
+  releaseLease(id: string, ownerId: string): void {
+    const run = this.getRun(id);
+    if (!run || run.lease?.ownerId !== ownerId) return;
+    const { lease: _drop, ...rest } = run;
+    this.upsert({ ...rest, updatedAt: isoAt() } as PersistedWorkflowRun);
   }
 }
