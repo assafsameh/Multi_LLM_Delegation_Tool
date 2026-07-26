@@ -62,4 +62,16 @@ export class SqliteWorkflowRunStore implements WorkflowRunStore {
   deleteRun(workflowRunId: string): void {
     this.db.prepare('DELETE FROM workflow_runs WHERE workflow_run_id = ?').run(workflowRunId);
   }
+
+  tryAcquireLease(_id: string, _ownerId: string, _nowMs: number, _durationMs: number): import('../../core/persistence/records.js').PersistedWorkflowRun | undefined {
+    throw new Error('tryAcquireLease: not yet implemented — will be added in Task 2.3');
+  }
+
+  renewLease(_id: string, _ownerId: string, _nowMs: number, _durationMs: number): boolean {
+    throw new Error('renewLease: not yet implemented — will be added in Task 2.3');
+  }
+
+  releaseLease(_id: string, _ownerId: string): void {
+    throw new Error('releaseLease: not yet implemented — will be added in Task 2.3');
+  }
 }

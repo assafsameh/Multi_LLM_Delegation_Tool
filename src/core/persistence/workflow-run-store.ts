@@ -1,4 +1,5 @@
 import type { PersistedWorkflowRun, RunStatus } from './records.js';
+import { isoAt } from './serialization.js';
 
 export interface RunFilter {
   status?: RunStatus;
@@ -17,6 +18,17 @@ export interface WorkflowRunStore {
   getRun(workflowRunId: string): PersistedWorkflowRun | undefined;
   listRuns(filter?: RunFilter): PersistedWorkflowRun[];
   deleteRun(workflowRunId: string): void;
+
+  /**
+   * Atomically acquire an execution lease on an INTERRUPTED run and transition it to
+   * `resuming`. Returns the run only if acquisition succeeded (run interrupted AND lease
+   * free or expired). Single-host double-resume guard; the SQLite impl enforces atomicity.
+   */
+  tryAcquireLease(workflowRunId: string, ownerId: string, nowMs: number, durationMs: number): PersistedWorkflowRun | undefined;
+  /** Renew a lease held by `ownerId` (extends expiry + heartbeat). No-op/false otherwise. */
+  renewLease(workflowRunId: string, ownerId: string, nowMs: number, durationMs: number): boolean;
+  /** Clear a lease held by `ownerId`. */
+  releaseLease(workflowRunId: string, ownerId: string): void;
 }
 
 function clone(run: PersistedWorkflowRun): PersistedWorkflowRun {
@@ -48,5 +60,34 @@ export class InMemoryWorkflowRunStore implements WorkflowRunStore {
 
   deleteRun(workflowRunId: string): void {
     this.runs.delete(workflowRunId);
+  }
+
+  tryAcquireLease(id: string, ownerId: string, nowMs: number, durationMs: number): PersistedWorkflowRun | undefined {
+    const run = this.runs.get(id);
+    if (!run || run.status !== 'interrupted') return undefined;
+    const live = run.lease && Date.parse(run.lease.expiresAt) > nowMs;
+    if (live) return undefined;
+    const at = isoAt(nowMs);
+    run.lease = { ownerId, acquiredAt: at, heartbeatAt: at, expiresAt: isoAt(nowMs + durationMs) };
+    run.status = 'resuming';
+    run.updatedAt = at;
+    return clone(run);
+  }
+
+  renewLease(id: string, ownerId: string, nowMs: number, durationMs: number): boolean {
+    const run = this.runs.get(id);
+    if (!run || run.lease?.ownerId !== ownerId) return false;
+    const at = isoAt(nowMs);
+    run.lease = { ...run.lease, heartbeatAt: at, expiresAt: isoAt(nowMs + durationMs) };
+    run.updatedAt = at;
+    return true;
+  }
+
+  releaseLease(id: string, ownerId: string): void {
+    const run = this.runs.get(id);
+    if (!run || run.lease?.ownerId !== ownerId) return;
+    delete run.lease;
+    run.updatedAt = isoAt();
+    this.runs.set(id, run);
   }
 }
