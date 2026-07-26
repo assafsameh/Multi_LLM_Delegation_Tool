@@ -93,18 +93,45 @@ export class SqliteWorkflowRunStore implements WorkflowRunStore {
   }
 
   renewLease(id: string, ownerId: string, nowMs: number, durationMs: number): boolean {
-    const run = this.getRun(id);
-    if (!run || run.lease?.ownerId !== ownerId) return false;
     const at = isoAt(nowMs);
     const expiresAt = isoAt(nowMs + durationMs);
-    this.upsert({ ...run, lease: { ...run.lease, heartbeatAt: at, expiresAt }, updatedAt: at });
-    return true;
+    const renew = this.db.transaction(() => {
+      // Atomic: only update columns when lease_owner matches — SQL enforces the owner guard.
+      const res = this.db
+        .prepare(
+          `UPDATE workflow_runs SET lease_expires_at=@expiresAt, updated_at=@at
+             WHERE workflow_run_id=@id AND lease_owner=@owner`,
+        )
+        .run({ id, owner: ownerId, expiresAt, at });
+      if (res.changes !== 1) return false;
+      // Keep the JSON blob's lease fields consistent with the updated columns.
+      const run = this.getRun(id)!;
+      const updated: PersistedWorkflowRun = {
+        ...run,
+        lease: { ...run.lease!, heartbeatAt: at, expiresAt },
+        updatedAt: at,
+      };
+      this.upsert(updated);
+      return true;
+    });
+    return renew() as boolean;
   }
 
   releaseLease(id: string, ownerId: string): void {
-    const run = this.getRun(id);
-    if (!run || run.lease?.ownerId !== ownerId) return;
-    const { lease: _drop, ...rest } = run;
-    this.upsert({ ...rest, updatedAt: isoAt() } as PersistedWorkflowRun);
+    const release = this.db.transaction(() => {
+      // Atomic: only clear columns when lease_owner matches — SQL enforces the owner guard.
+      const res = this.db
+        .prepare(
+          `UPDATE workflow_runs SET lease_owner=NULL, lease_expires_at=NULL, updated_at=@at
+             WHERE workflow_run_id=@id AND lease_owner=@owner`,
+        )
+        .run({ id, owner: ownerId, at: isoAt() });
+      if (res.changes !== 1) return;
+      // Keep the JSON blob consistent: drop the lease key and update timestamps.
+      const run = this.getRun(id)!;
+      const { lease: _drop, ...rest } = run;
+      this.upsert({ ...rest, updatedAt: isoAt() } as PersistedWorkflowRun);
+    });
+    release();
   }
 }

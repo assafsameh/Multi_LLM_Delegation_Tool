@@ -139,4 +139,109 @@ describe('SqliteWorkflowRunStore leases (atomic)', () => {
 
     db.close();
   });
+
+  it('renewLease by non-owner returns false and does not modify the persisted lease', () => {
+    const dbPath = tmpDbPath();
+    const db = openDatabase(dbPath);
+    migrate(db);
+    const store = new SqliteWorkflowRunStore(db);
+    store.createRun(makeRun({ workflowRunId: 'r', status: 'interrupted' }));
+
+    // Owner A acquires the lease
+    store.tryAcquireLease('r', 'A', 1000, 60_000);
+    const beforeRenew = store.getRun('r')!;
+    const originalExpiresAt = beforeRenew.lease!.expiresAt;
+
+    // Non-owner B attempts to renew — must return false
+    const result = store.renewLease('r', 'B', 2000, 60_000);
+    expect(result).toBe(false);
+
+    // The persisted blob must be unchanged (expiresAt not extended)
+    const afterRenew = store.getRun('r')!;
+    expect(afterRenew.lease!.expiresAt).toBe(originalExpiresAt);
+    expect(afterRenew.lease!.ownerId).toBe('A');
+
+    // The lease_owner and lease_expires_at columns must also be unchanged
+    const row = db.prepare('SELECT lease_owner, lease_expires_at FROM workflow_runs WHERE workflow_run_id=?').get('r') as { lease_owner: string; lease_expires_at: string };
+    expect(row.lease_owner).toBe('A');
+    expect(row.lease_expires_at).toBe(originalExpiresAt);
+
+    db.close();
+  });
+
+  it('renewLease by owner extends expiresAt in blob and columns, and returns true', () => {
+    const dbPath = tmpDbPath();
+    const db = openDatabase(dbPath);
+    migrate(db);
+    const store = new SqliteWorkflowRunStore(db);
+    store.createRun(makeRun({ workflowRunId: 'r', status: 'interrupted' }));
+
+    store.tryAcquireLease('r', 'A', 1000, 60_000);
+    const before = store.getRun('r')!;
+    const originalExpiresAt = before.lease!.expiresAt;
+
+    // Owner A renews at a later time with same duration → new expiry must be later
+    const result = store.renewLease('r', 'A', 2000, 60_000);
+    expect(result).toBe(true);
+
+    const after = store.getRun('r')!;
+    expect(after.lease!.expiresAt).not.toBe(originalExpiresAt);
+    expect(after.lease!.heartbeatAt).not.toBe(before.lease!.heartbeatAt);
+    expect(after.lease!.ownerId).toBe('A');
+
+    // Columns must be consistent with blob
+    const row = db.prepare('SELECT lease_owner, lease_expires_at FROM workflow_runs WHERE workflow_run_id=?').get('r') as { lease_owner: string; lease_expires_at: string };
+    expect(row.lease_owner).toBe('A');
+    expect(row.lease_expires_at).toBe(after.lease!.expiresAt);
+
+    db.close();
+  });
+
+  it('releaseLease by non-owner does not clear the lease in blob or columns', () => {
+    const dbPath = tmpDbPath();
+    const db = openDatabase(dbPath);
+    migrate(db);
+    const store = new SqliteWorkflowRunStore(db);
+    store.createRun(makeRun({ workflowRunId: 'r', status: 'interrupted' }));
+
+    // Owner A acquires the lease
+    store.tryAcquireLease('r', 'A', 1000, 60_000);
+
+    // Non-owner B attempts to release — must be a no-op
+    store.releaseLease('r', 'B');
+
+    // Blob must still have the lease
+    const after = store.getRun('r')!;
+    expect(after.lease).toBeDefined();
+    expect(after.lease!.ownerId).toBe('A');
+
+    // Columns must still reflect the lease
+    const row = db.prepare('SELECT lease_owner, lease_expires_at FROM workflow_runs WHERE workflow_run_id=?').get('r') as { lease_owner: string | null; lease_expires_at: string | null };
+    expect(row.lease_owner).toBe('A');
+    expect(row.lease_expires_at).not.toBeNull();
+
+    db.close();
+  });
+
+  it('releaseLease by owner clears lease from both blob and columns', () => {
+    const dbPath = tmpDbPath();
+    const db = openDatabase(dbPath);
+    migrate(db);
+    const store = new SqliteWorkflowRunStore(db);
+    store.createRun(makeRun({ workflowRunId: 'r', status: 'interrupted' }));
+
+    store.tryAcquireLease('r', 'A', 1000, 60_000);
+    store.releaseLease('r', 'A');
+
+    // Blob must have no lease key
+    const after = store.getRun('r')!;
+    expect(after.lease).toBeUndefined();
+
+    // Columns must be NULL
+    const row = db.prepare('SELECT lease_owner, lease_expires_at FROM workflow_runs WHERE workflow_run_id=?').get('r') as { lease_owner: string | null; lease_expires_at: string | null };
+    expect(row.lease_owner).toBeNull();
+    expect(row.lease_expires_at).toBeNull();
+
+    db.close();
+  });
 });
