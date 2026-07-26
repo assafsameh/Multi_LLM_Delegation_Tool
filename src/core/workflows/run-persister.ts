@@ -40,7 +40,6 @@ export interface RunPersisterResumeSeed {
 export class RunPersister {
   private run: PersistedWorkflowRun | undefined;
   private resumed = false;
-  private resumeFromStepId?: string;
   private evidenceArchived = false;
 
   /** Enter resume mode over an EXISTING run: reuse id, preserve createdAt, bump resume bookkeeping. */
@@ -67,7 +66,6 @@ export class RunPersister {
       ],
     };
     p.resumed = true;
-    p.resumeFromStepId = seed.resumeFromStepId;
     store.updateRun(p.run);
     return p;
   }
@@ -118,6 +116,10 @@ export class RunPersister {
   ): void {
     if (!this.run) return;
     this.foldSettled(ctx);
+    // Capture the cumulative data produced by all steps completed BEFORE this one, so a crash
+    // mid-step leaves run.output holding the preserved steps' interpreted data (used as
+    // seededData on resume). finalize() still captures the terminal output.
+    if (Object.keys(ctx.data).length > 0) this.run.output = ctx.data;
     this.run.currentStepId = stepId;
     const step = this.stepFor(stepId);
     step.status = 'running';
