@@ -51,6 +51,14 @@ function runView(run: PersistedWorkflowRun): Record<string, unknown> {
     startedAt: run.startedAt,
     completedAt: run.completedAt,
     updatedAt: run.updatedAt,
+    // Resume fields (Safe Mid-Workflow Resume V1).
+    resumeAssessment: run.resumeAssessment,
+    resumeFromStepId: run.resumeAssessment?.resumeFromStepId,
+    requiresWriteAuthorization: run.resumeAssessment?.requiresWriteAuthorization,
+    workflowDefinitionVersion: run.workflowDefinitionVersion,
+    resumeAttempt: run.resumeAttempt,
+    ...(run.lease ? { lease: { ownerId: run.lease.ownerId, expiresAt: run.lease.expiresAt } } : {}),
+    ...(run.resolution ? { resolution: run.resolution } : {}),
   });
 }
 
