@@ -78,6 +78,7 @@ const NATIVE_UNREDACTABLE: NativeCapabilityDescriptor = {
  */
 export class FakeProvider implements LlmProvider {
   readonly id = 'fake';
+  readonly auth = { kind: 'session' as const };
 
   private readonly capabilities: ProviderCapabilities = {
     common: ['review', 'challenge'],
