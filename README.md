@@ -37,6 +37,9 @@ ai-orch capabilities [--provider <id>]
 ai-orch native --provider <id> --capability <id> [--input <json>] [--allow-write] [--allow-unredacted] [--background]
 ai-orch workflow rescue  --provider <id> --prompt "<problem>" [--access read-only|workspace-write] [--verify-command "<cmd>"]... [--verify-required] [--timeout-ms <n>]
 ai-orch workflow handoff --provider <id> --objective "<text>" [--mode context-only|new-provider-session|native-session-transfer] [--allow-unredacted] [--timeout-ms <n>]
+ai-orch workflow resume-plan <runId>
+ai-orch workflow resume <runId> [--access read-only|workspace-write]
+ai-orch workflow resolve-interruption <runId> --write-outcome applied|not-applied|unknown [--evidence <text>]...
 ai-orch status|result|cancel <taskId>
 ```
 
@@ -82,7 +85,8 @@ never claim provider-process termination that isn't confirmed.
 ## Durable persistence & recovery
 
 Task and workflow-run state (metadata, step results, verification evidence, terminal state) can be
-persisted so it survives host restarts. See **[docs/task-persistence.md](docs/task-persistence.md)**.
+persisted so it survives host restarts. See **[docs/task-persistence.md](docs/task-persistence.md)**
+and **[docs/workflow-resume.md](docs/workflow-resume.md)** for the full resume reference.
 
 - **Modes:** `taskStore.type = memory` (default) or `sqlite` (durable, via `better-sqlite3`). One
   atomic row per run ⇒ no contradictory records after a crash. Redaction is applied **before** the
@@ -91,10 +95,13 @@ persisted so it survives host restarts. See **[docs/task-persistence.md](docs/ta
   **`interrupted`** (reason `host-restarted`, or `write-outcome-unknown` for an in-flight write step).
   Completed steps, outputs, evidence, and opaque provider-session metadata are preserved. Recovery is
   idempotent and never resumes execution, reattaches to, or kills any old process.
-- **Explicit retry:** `/ai:workflow retry <runId>` creates a new linked run (`retryOf`, `attempt+1`)
-  that re-runs from the first step; **write authorization must be re-supplied** and provider session
-  metadata is not silently reused.
-- **Inspect:** `/ai:workflow list|inspect|retry`, `/ai:task list|inspect|cleanup`.
+- **Explicit retry or resume:** after recovery, two options are available:
+  - `/ai:workflow retry <runId>` — creates a new linked run that re-runs from the first step
+    (`retryOf`, `attempt+1`); **write authorization must be re-supplied**.
+  - `/ai:workflow resume <runId>` — continues the **same** run from the next safe step, preserving
+    completed step outputs. Write authorization must still be re-supplied. Never runs automatically
+    at startup. See **[docs/workflow-resume.md](docs/workflow-resume.md)**.
+- **Inspect:** `/ai:workflow list|inspect|retry|resume-plan|resume|resolve-interruption`, `/ai:task list|inspect|cleanup`.
 - **Durable persistence does not mean automatic workflow continuation.**
 
 ## Authentication

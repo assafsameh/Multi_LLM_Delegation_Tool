@@ -25,10 +25,12 @@ Canonical surface (long-lived host / CLI):
 
 Provider-specific commands (e.g. `/ai:codex:rescue`) are **not** the architecture.
 
-## Statuses (frozen, V1)
+## Statuses
 
-- Workflow: `completed` · `failed` · `stopped` · `timed_out` · `cancelled`
-- Step: `completed` · `skipped` · `failed` · `cancelled` · `timed_out`
+- Workflow (terminal): `completed` · `failed` · `stopped` · `timed_out` · `cancelled`
+- Workflow (transitional): `created` · `running` · `resuming` (during explicit resume: `interrupted → resuming → running → terminal`)
+- Workflow (recovery-only): `interrupted` (set by startup recovery, never by the live engine)
+- Step: `completed` · `skipped` · `failed` · `cancelled` · `timed_out` · `interrupted`
 - Skip reasons: `capability-unavailable` · `write-not-authorized` · `provider-unavailable` ·
   `workflow-cancelled` · `timeout-budget-exhausted`
 
@@ -166,8 +168,25 @@ status is written at the end. One atomic row per run ⇒ a crash never yields co
 
 On host restart, unfinished runs/steps become **`interrupted`** (`host-restarted`, or
 `write-outcome-unknown` for an in-flight `apply`). Completed steps and evidence are preserved;
-**execution is not resumed**. `/ai:workflow retry <runId>` creates a new linked run that re-runs
-from `diagnose` — **write authorization must be re-supplied** and no provider session is reused.
+**execution is not automatically resumed**. After recovery, two explicit options are available.
+
+### Resume vs retry
+
+| | Retry | Resume |
+|---|---|---|
+| Run identity | New `workflowRunId` | Same `workflowRunId` |
+| Start from | First step (`diagnose`) | Next safe step after completed ones |
+| Completed steps | Re-executed | Preserved; outputs carried forward |
+| Write authorization | Must be re-supplied explicitly | Must be re-supplied explicitly |
+| When suitable | Definition changed; write outcome unknown; clean slate preferred | Safe interrupted step; definition unchanged; write steps completed/skipped |
+
+`/ai:workflow retry <runId>` creates a new linked run from `diagnose` (`retryOf`, `attempt+1`).
+
+`/ai:workflow resume <runId>` continues the same run from the next safe step. Resume is always
+explicit — it is never triggered automatically at startup. See
+**[docs/workflow-resume.md](workflow-resume.md)** for the full resume reference, including
+resume assessment, step policies, write-outcome resolution, leases, and the live runbook.
+
 This is fully additive: with the default in-memory store the engine behaves exactly as before.
 
 ## Provider matrix
