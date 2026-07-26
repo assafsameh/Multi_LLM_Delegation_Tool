@@ -45,7 +45,11 @@ async function main(): Promise<void> {
   });
 
   const [command = 'help', ...rest] = process.argv.slice(2);
-  emit(await host.dispatch(command, rest));
+  // Close the host (and any durable SQLite connection) before emit() exits the process, so the
+  // connection is released cleanly rather than relying on abrupt process teardown. close() is a
+  // no-op for the in-memory default.
+  const output = await host.dispatch(command, rest).finally(() => host.close());
+  emit(output);
 }
 
 void main();
