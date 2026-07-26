@@ -79,6 +79,24 @@ for the full contract. V1 ships two:
 All workflow results are advisory. Cancellation/timeouts reuse the single `TaskManager` authority and
 never claim provider-process termination that isn't confirmed.
 
+## Durable persistence & recovery
+
+Task and workflow-run state (metadata, step results, verification evidence, terminal state) can be
+persisted so it survives host restarts. See **[docs/task-persistence.md](docs/task-persistence.md)**.
+
+- **Modes:** `taskStore.type = memory` (default) or `sqlite` (durable, via `better-sqlite3`). One
+  atomic row per run ⇒ no contradictory records after a crash. Redaction is applied **before** the
+  disk write (secrets never reach disk).
+- **Recovery, not continuation:** on restart, unfinished runs/steps/tasks are classified
+  **`interrupted`** (reason `host-restarted`, or `write-outcome-unknown` for an in-flight write step).
+  Completed steps, outputs, evidence, and opaque provider-session metadata are preserved. Recovery is
+  idempotent and never resumes execution, reattaches to, or kills any old process.
+- **Explicit retry:** `/ai:workflow retry <runId>` creates a new linked run (`retryOf`, `attempt+1`)
+  that re-runs from the first step; **write authorization must be re-supplied** and provider session
+  metadata is not silently reused.
+- **Inspect:** `/ai:workflow list|inspect|retry`, `/ai:task list|inspect|cleanup`.
+- **Durable persistence does not mean automatic workflow continuation.**
+
 ## Authentication
 
 Secrets are **never** stored in config files. Providers authenticate via their own mechanisms:
@@ -96,8 +114,10 @@ Outbound context and all logs pass a secret-redaction boundary.
   task returns `unsupported` (honest). Timeouts/cancel abort the subprocess via `AbortSignal`; the
   orchestrator never claims graceful provider termination it cannot confirm.
 - **`codex exec` is slow** (a full agent turn even for trivial prompts); `claude -p` is fast (~5s).
-- **Background** tasks are in-memory and **session-scoped** — valid within one long-lived host session,
-  not across separate one-shot CLI invocations. No durable storage in V1.
+- **Background** tasks run in-memory within a host session. **Durable persistence** (opt-in
+  `taskStore.type = sqlite`) makes run/task *metadata and terminal state* survive restarts, but
+  unfinished work recovers as `interrupted` and needs explicit retry — there is **no** automatic
+  mid-workflow resume or reattachment to old provider processes.
 - **GLM** is unavailable unless `GLM_API_KEY` is set; discovery reflects this truthfully.
 
 ## Architecture (layers & boundaries)

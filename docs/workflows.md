@@ -156,6 +156,20 @@ transfer.
   per-step timeout → step `timed_out` (workflow `timed_out`).
 - **Late completion never overwrites** a `cancelled`/`timed_out` terminal result.
 
+## Durable persistence & recovery
+
+With `taskStore.type = sqlite`, workflow runs are persisted durably (see
+[docs/task-persistence.md](task-persistence.md)). The run is created `running`; the current step
+is flushed `running` **before** its external execution begins and folded to its settled status as
+it completes; verification evidence and opaque provider-session metadata are captured; the terminal
+status is written at the end. One atomic row per run ⇒ a crash never yields contradictory records.
+
+On host restart, unfinished runs/steps become **`interrupted`** (`host-restarted`, or
+`write-outcome-unknown` for an in-flight `apply`). Completed steps and evidence are preserved;
+**execution is not resumed**. `/ai:workflow retry <runId>` creates a new linked run that re-runs
+from `diagnose` — **write authorization must be re-supplied** and no provider session is reused.
+This is fully additive: with the default in-memory store the engine behaves exactly as before.
+
 ## Provider matrix
 
 Legend: **impl** = implemented · **det** = deterministically tested (FakeProvider/mocks) ·

@@ -113,6 +113,25 @@ to a **seeded, resumable** `new-provider-session` (reading the Claude JSONL, res
   `verification: verified` (40s). The earlier stateless propose→`codex apply` failure is resolved; a
   regression test locks it in.
 
+## Durable task persistence & recovery (verified live, 2026-07-26)
+
+- **Mechanism**: opt-in `taskStore.type = sqlite` (via `better-sqlite3`; `node:sqlite` is
+  unavailable on Node 20). One atomic row per run (queryable columns + redacted JSON blob holding
+  steps/outputs/evidence/opaque provider-session metadata) ⇒ crash-consistent, never contradictory.
+  Redaction is applied **before** the disk write. See [docs/task-persistence.md](../../docs/task-persistence.md).
+- **Recovery model**: on host restart, non-terminal runs/steps/tasks → **`interrupted`**
+  (`host-restarted`, or `write-outcome-unknown` for an in-flight write step). Completed steps,
+  outputs, evidence, and provider-session metadata are preserved. Idempotent; no execution resume,
+  no process reattach/kill. Explicit `/ai:workflow retry` creates a new linked run (re-run from the
+  start; write authorization re-supplied; session not reused).
+- **Live result (real process crash)**: a first Node process ran a `rescue` and was **SIGKILLed**
+  mid `verify-execution` (a long `sleep`); a second process on the **same SQLite DB** recovered the
+  run as `interrupted` with `diagnose`/`propose` **preserved `completed`**, `apply` `skipped`, and
+  `verify-execution` `interrupted (host-restarted)`; explicit retry produced a new `completed` run
+  linked by `retryOf`/`attempt=2`, original left `interrupted`. Disposable workspace + DB removed.
+  **This real crash caught a bug** (settled steps were only flushed at finalize, so a crash lost
+  completed steps) — fixed to persist step settlement incrementally, then re-verified.
+
 ## Cross-cutting decisions
 
 - All real providers implement `getRuntimeAvailability()` truthfully (installed? authed? version? git-repo? capability-specific).
