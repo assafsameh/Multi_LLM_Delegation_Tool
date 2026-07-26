@@ -32,6 +32,23 @@ All failures surface as an `OrchestratorError { code, message, retriable, detail
 | `PROVIDER_NATIVE_INPUT_INVALID` | no | Input fails descriptor `inputSchema` |
 | `PROVIDER_NATIVE_RUNTIME_REQUIREMENT_MISSING` | no | Declared runtime requirement not met |
 
+## Resume error codes (Safe Mid-Workflow Resume V1)
+
+| Code | Retriable | When |
+|------|-----------|------|
+| `WORKFLOW_NOT_INTERRUPTED` | no | Resume called on a run that is not `interrupted` |
+| `WORKFLOW_NOT_RESUMABLE` | no | Assessment concluded `not-resumable` |
+| `WORKFLOW_REQUIRES_REVIEW` | no | Assessment concluded `requires-review` (e.g. unknown write outcome) |
+| `WORKFLOW_DEFINITION_CHANGED` | no | Definition fingerprint mismatch — use retry instead |
+| `WORKFLOW_STATE_INCONSISTENT` | no | Persisted step order does not match the definition |
+| `WORKFLOW_ALREADY_ACTIVE` | no | Another lease holder is actively resuming the same run |
+| `WORKFLOW_LEASE_CONFLICT` | no | Lease conflict (reserved) |
+| `WORKFLOW_LEASE_EXPIRED` | no | Lease expired before completion (reserved) |
+| `WORKSPACE_CHANGED` | no | Workspace fingerprint mismatch (reserved) |
+| `WRITE_OUTCOME_UNKNOWN` | no | Interrupted write step has an unknown outcome — resolve before resuming |
+| `RESUME_AUTHORIZATION_REQUIRED` | no | A remaining write step needs explicit `--access workspace-write` |
+| `PROVIDER_SESSION_RESUME_UNSAFE` | no | Provider session cannot be safely reused (reserved) |
+
 ## Retry policy (FR-029)
 
 - No infinite retries. `retriable: no` codes MUST NOT be retried.

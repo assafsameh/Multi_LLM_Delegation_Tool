@@ -2,8 +2,10 @@ import { describe, it, expect } from 'vitest';
 import { InMemoryWorkflowRunStore } from '../../src/core/persistence/workflow-run-store.js';
 import { recoverInterrupted } from '../../src/core/persistence/recovery.js';
 import { InMemoryTaskStore } from '../../src/core/tasks/task-store.js';
+import { computeWorkflowFingerprint } from '../../src/core/workflows/resume/workflow-fingerprint.js';
 import type { TaskRecord } from '../../src/core/tasks/task-status.js';
 import type { CommonTask } from '../../src/core/tasks/common-task.js';
+import type { WorkflowDefinition } from '../../src/core/workflows/workflow.js';
 import { makeRun, makeStep } from '../support/run-fixtures.js';
 
 function taskRecord(id: string, status: TaskRecord['status']): TaskRecord {
@@ -101,6 +103,40 @@ describe('recoverInterrupted — workflow runs', () => {
     expect(first.runsRecovered).toEqual(['r1']);
     expect(second.runsRecovered).toEqual([]);
     expect(runStore.getRun('r1')!.updatedAt).toBe(updatedAt);
+  });
+});
+
+describe('recoverInterrupted — resume assessment derivation', () => {
+  const def: WorkflowDefinition = {
+    id: 'w',
+    description: 'd',
+    version: 1,
+    steps: [
+      { id: 'diagnose', capabilityType: 'common', capabilityId: 'delegate',
+        resume: { resumability: 'restartable', idempotency: 'idempotent', writeBehavior: 'read-only' } },
+      { id: 'verify', kind: 'verification', capabilityType: 'native', capabilityId: 'verify-execution',
+        resume: { resumability: 'restartable', idempotency: 'idempotent', writeBehavior: 'read-only' } },
+    ],
+  };
+
+  it('derives a resume assessment for recovered runs when a definition resolver is supplied', () => {
+    const runStore = new InMemoryWorkflowRunStore();
+    runStore.createRun(makeRun({
+      workflowRunId: 'r',
+      workflowId: 'w',
+      status: 'running',
+      workflowDefinitionVersion: 1,
+      workflowDefinitionFingerprint: computeWorkflowFingerprint(def),
+      input: { objective: 'go' },
+      steps: [
+        makeStep({ stepId: 'diagnose', status: 'completed' }),
+        makeStep({ stepId: 'verify', status: 'running' }),
+      ],
+    }));
+    const summary = recoverInterrupted({ runStore, resolveDefinition: (id) => (id === 'w' ? def : undefined), now: () => 0 });
+    expect(summary.runsRecovered).toContain('r');
+    const rec = runStore.getRun('r')!;
+    expect(rec.resumeAssessment?.status).toBe('resumable');
   });
 });
 

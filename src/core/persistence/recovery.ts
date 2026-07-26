@@ -3,6 +3,7 @@ import { TERMINAL_STATUSES } from '../tasks/task-status.js';
 import { TERMINAL_RUN_STATUSES, type PersistedWorkflowRun } from './records.js';
 import { isoAt } from './serialization.js';
 import type { WorkflowRunStore } from './workflow-run-store.js';
+import { assessResume } from '../workflows/resume/resume-assessment.js';
 
 export interface RecoverySummary {
   runsRecovered: string[];
@@ -14,6 +15,8 @@ export interface RecoveryDeps {
   /** Optional live/persisted task store; when present, non-terminal tasks are recovered too. */
   taskStore?: TaskStore;
   now?: () => number;
+  /** Optional: resolve a workflow definition by id so recovery can attach a resume assessment. */
+  resolveDefinition?: (workflowId: string) => import('../workflows/workflow.js').WorkflowDefinition | undefined;
 }
 
 /**
@@ -32,7 +35,12 @@ export function recoverInterrupted(deps: RecoveryDeps): RecoverySummary {
 
   for (const run of deps.runStore.listRuns()) {
     if (TERMINAL_RUN_STATUSES.has(run.status) || run.status === 'interrupted') continue;
-    deps.runStore.updateRun(interruptRun(run, isoAt(now())));
+    const interrupted = interruptRun(run, isoAt(now()));
+    if (deps.resolveDefinition) {
+      const def = deps.resolveDefinition(interrupted.workflowId);
+      if (def) interrupted.resumeAssessment = assessResume(interrupted, def, { now });
+    }
+    deps.runStore.updateRun(interrupted);
     runsRecovered.push(run.workflowRunId);
   }
 

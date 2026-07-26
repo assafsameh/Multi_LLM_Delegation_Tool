@@ -70,4 +70,33 @@ describe('redactDeep', () => {
     expect(out.items[1]).toBe('«redacted:token»');
     expect(out.count).toBe(2);
   });
+
+  describe('boolean-under-secret-key invariant', () => {
+    it('preserves boolean true under a secret-named key', () => {
+      // Booleans cannot carry secrets; they must survive the redactor intact.
+      expect(redactDeep({ authorization: true })).toEqual({ authorization: true });
+    });
+
+    it('preserves boolean false under a secret-named key', () => {
+      expect(redactDeep({ authorization: false })).toEqual({ authorization: false });
+    });
+
+    it('preserves booleans nested inside objects even when the key matches SECRET_KEY_RE', () => {
+      // Real-world case: requiresWriteAuthorization is a flag, not a secret.
+      const input = { resumeAssessment: { requiresWriteAuthorization: false } };
+      expect(redactDeep(input)).toEqual({ resumeAssessment: { requiresWriteAuthorization: false } });
+    });
+
+    it('still redacts a string under the same secret-named key', () => {
+      // The other half of the invariant: string values must still be redacted.
+      const out = redactDeep({ authorization: 'Bearer abc.def.ghi' }) as Record<string, unknown>;
+      expect(out.authorization).toBe('«redacted:secret»');
+    });
+
+    it('redacts a non-boolean primitive (number) under a secret-named key', () => {
+      // Numbers are not exempt — only booleans are. Documents the primitive contract.
+      const out = redactDeep({ token: 42 }) as Record<string, unknown>;
+      expect(out.token).toBe('«redacted:secret»');
+    });
+  });
 });

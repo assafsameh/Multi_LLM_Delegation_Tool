@@ -11,11 +11,13 @@ export const rescueWorkflow: WorkflowDefinition = {
   id: 'rescue',
   description: 'Diagnose a problem, propose a fix, optionally apply it (with authorization), and verify.',
   defaultAccessMode: 'read-only',
+  version: 1,
   steps: [
     {
       id: 'diagnose',
       capabilityType: 'common',
       capabilityId: 'delegate',
+      resume: { resumability: 'restartable', idempotency: 'idempotent', writeBehavior: 'read-only' },
       prepare: (ctx) => ({
         objective: `Investigate and diagnose the following problem. Read-only: do not modify anything.\n\n${ctx.objective}`,
       }),
@@ -27,6 +29,7 @@ export const rescueWorkflow: WorkflowDefinition = {
       id: 'propose',
       capabilityType: 'common',
       capabilityId: 'delegate',
+      resume: { resumability: 'restartable', idempotency: 'idempotent', writeBehavior: 'read-only' },
       prepare: (ctx) => ({
         objective: `Propose a concrete remediation (plan or patch) for the problem, given the diagnosis. Read-only.\n\nDiagnosis:\n${ctx.data.diagnosis ?? ''}\n\nProblem:\n${ctx.objective}`,
       }),
@@ -40,6 +43,7 @@ export const rescueWorkflow: WorkflowDefinition = {
       capabilityId: 'apply-diff',
       optional: true,
       accessMode: 'workspace-write',
+      resume: { resumability: 'manual-review', idempotency: 'non-idempotent', writeBehavior: 'workspace-write' },
       // Resolve a real write/apply capability the provider actually offers (by id, not name).
       // Prefer a session-coupled apply (same provider session as propose) when advertised.
       resolveCapability: (available) =>
@@ -63,6 +67,7 @@ export const rescueWorkflow: WorkflowDefinition = {
       kind: 'verification',
       capabilityType: 'native',
       capabilityId: 'verify-execution',
+      resume: { resumability: 'restartable', idempotency: 'idempotent', writeBehavior: 'read-only' },
     },
     {
       // Advisory: interprets diagnosis + evidence. It CANNOT change ctx.data.verification
@@ -70,6 +75,7 @@ export const rescueWorkflow: WorkflowDefinition = {
       id: 'verify-review',
       capabilityType: 'common',
       capabilityId: 'review',
+      resume: { resumability: 'restartable', idempotency: 'idempotent', writeBehavior: 'read-only' },
       prepare: (ctx) => ({
         objective: `Review whether the problem is resolved. Deterministic verification already ran and its verdict is authoritative: '${String(ctx.data.verification)}' (outcome: ${((ctx.data.verificationEvidence as { overallOutcome?: string } | undefined)?.overallOutcome) ?? 'n/a'}). Report only evidenced outcomes — do not claim success beyond the deterministic verdict.\n\nProblem:\n${ctx.objective}`,
       }),

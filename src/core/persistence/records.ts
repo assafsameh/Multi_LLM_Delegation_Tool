@@ -75,6 +75,22 @@ export interface PersistedWorkflowRun {
   completedAt?: string;
   updatedAt: string;
   interruptionReason?: RecoveryReason;
+  /** Definition identity captured at run start (resume compatibility proof). */
+  workflowDefinitionVersion?: number;
+  workflowDefinitionFingerprint?: string;
+  /** Resume bookkeeping (Safe Mid-Workflow Resume V1). */
+  resumeAttempt?: number;
+  lastResumedAt?: string;
+  resumeHistory?: import('../workflows/resume/resume-types.js').ResumeHistoryEntry[];
+  resumeAssessment?: import('../workflows/resume/resume-types.js').ResumeAssessment;
+  workspaceFingerprint?: import('../workflows/resume/resume-types.js').WorkspaceFingerprint;
+  /** Execution lease (single-host double-resume guard). */
+  lease?: import('../workflows/resume/resume-types.js').RunLease;
+  /** Verification attempt history (fresh evidence per resume; never merged). */
+  verificationAttempts?: unknown[];
+  activeVerificationAttempt?: number;
+  /** Write outcome resolution (operator decision after write-outcome-unknown). */
+  resolution?: import('../workflows/resume/resume-types.js').WriteResolution;
 }
 
 export interface PersistedTaskRecord {

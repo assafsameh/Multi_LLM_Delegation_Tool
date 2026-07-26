@@ -32,6 +32,10 @@ const SECRET_KEY_RE = /(password|secret|token|credential|api_?key|authorization)
  * Recursively redacts a structured value: string leaves pass through `redactText`,
  * and values under secret-named keys are fully replaced. Used for outbound context
  * and log payloads so secrets never leave the boundary (FR-026, FR-038).
+ *
+ * Boolean values are never replaced, even under secret-named keys — booleans cannot
+ * carry secrets and must survive the redactor intact (e.g. `requiresWriteAuthorization`
+ * is a flag, not a secret, but its key matches the heuristic).
  */
 export function redactDeep(value: unknown): unknown {
   if (typeof value === 'string') return redactText(value);
@@ -39,7 +43,8 @@ export function redactDeep(value: unknown): unknown {
   if (value !== null && typeof value === 'object') {
     const out: Record<string, unknown> = {};
     for (const [key, val] of Object.entries(value)) {
-      out[key] = SECRET_KEY_RE.test(key) ? '«redacted:secret»' : redactDeep(val);
+      // Booleans cannot be secrets; pass them through regardless of the key name.
+      out[key] = SECRET_KEY_RE.test(key) && typeof val !== 'boolean' ? '«redacted:secret»' : redactDeep(val);
     }
     return out;
   }

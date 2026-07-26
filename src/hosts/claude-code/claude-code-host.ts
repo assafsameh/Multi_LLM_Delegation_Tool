@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { Logger } from 'pino';
 import { CapabilityDiscovery } from '../../core/capabilities/capability-discovery.js';
 import { CommonCapabilityEngine } from '../../core/capabilities/common-engine.js';
@@ -5,6 +6,7 @@ import { NativeCapabilityEngine } from '../../core/capabilities/native-engine.js
 import type { OrchestratorConfig } from '../../core/config/config-schema.js';
 import { OrchestratorError } from '../../core/errors/orchestrator-error.js';
 import { ProviderRegistry } from '../../core/providers/provider-registry.js';
+import { LeaseManager } from '../../core/persistence/lease.js';
 import { TaskManager } from '../../core/tasks/task-manager.js';
 import { HandoffEngine } from '../../core/workflows/handoff-engine.js';
 import { WorkflowEngine } from '../../core/workflows/workflow-engine.js';
@@ -30,6 +32,12 @@ import {
   runWorkflowRetryCommand,
   type PersistenceCommandDeps,
 } from '../../cli/persistence-commands.js';
+import {
+  runResumePlanCommand,
+  runResumeCommand,
+  runResolveInterruptionCommand,
+  type ResumeCommandDeps,
+} from '../../cli/resume-commands.js';
 
 export interface ClaudeCodeHostOptions {
   registry: ProviderRegistry;
@@ -65,12 +73,23 @@ export class ClaudeCodeHost {
   private readonly handoffEngine: HandoffEngine;
   private readonly persistence: Persistence;
   private readonly retention: RetentionPolicy;
+  /** Registered workflow definitions (needed for resume command definition lookup). */
+  private readonly workflows: WorkflowRegistry;
+  /** Stable per-host owner id for execution leases (double-resume guard). */
+  private readonly leaseOwnerId: string;
   /** What startup recovery reclassified as interrupted (host-restart safe recovery). */
   readonly recovery: RecoverySummary;
 
   constructor(options: ClaudeCodeHostOptions) {
     const host = options.host ?? 'claude-code';
     const primaryAgent = options.primaryAgent ?? 'claude';
+
+    // Per-host stable owner id for execution leases (double-resume guard).
+    this.leaseOwnerId = `${host}:${process.pid}:${randomUUID()}`;
+
+    // Build the workflow registry BEFORE recovery so resolveDefinition is available.
+    this.workflows = new WorkflowRegistry();
+    registerBuiltinWorkflows(this.workflows);
 
     // Durable persistence (default in-memory). Recovery runs at startup, BEFORE the
     // TaskManager/engine touch the store: non-terminal work becomes `interrupted`.
@@ -79,6 +98,8 @@ export class ClaudeCodeHost {
     this.recovery = recoverInterrupted({
       runStore: this.persistence.runStore,
       taskStore: this.persistence.taskStore,
+      // Derive and attach a resume assessment during recovery (NEVER auto-resumes).
+      resolveDefinition: (wfId) => this.workflows.get(wfId),
     });
 
     this.taskManager = new TaskManager({
@@ -109,8 +130,6 @@ export class ClaudeCodeHost {
       options.config ? { config: options.config } : {},
     );
 
-    const workflows = new WorkflowRegistry();
-    registerBuiltinWorkflows(workflows);
     const workspaceRoot = options.workspaceRoot ?? process.cwd();
     const verification = new VerificationEngine(options.processRunner ?? new ExecaProcessRunner(), {
       taskManager: this.taskManager,
@@ -118,8 +137,9 @@ export class ClaudeCodeHost {
       host,
       primaryAgent,
     });
+    const leaseManager = new LeaseManager(this.persistence.runStore);
     this.workflowEngine = new WorkflowEngine({
-      workflows,
+      workflows: this.workflows,
       providers: options.registry,
       discovery: this.discovery,
       common: this.common,
@@ -127,6 +147,8 @@ export class ClaudeCodeHost {
       taskManager: this.taskManager,
       verification,
       runStore: this.persistence.runStore,
+      leaseManager,
+      leaseOwnerId: this.leaseOwnerId,
       workspaceRoot,
       detect: () => detectProjectCommand(nodeWorkspaceFs(workspaceRoot)),
       host,
@@ -166,6 +188,15 @@ export class ClaudeCodeHost {
     };
   }
 
+  private resumeDeps(): ResumeCommandDeps {
+    return {
+      runStore: this.persistence.runStore,
+      workflows: this.workflows,
+      workflowEngine: this.workflowEngine,
+      leaseOwnerId: this.leaseOwnerId,
+    };
+  }
+
   /** Releases durable resources (closes the SQLite connection). Idempotent. */
   close(): void {
     this.persistence.close();
@@ -188,6 +219,8 @@ export class ClaudeCodeHost {
               '/ai:workflow handoff --provider <id> --objective "<text>" [--mode context-only|new-provider-session|native-session-transfer] [--allow-unredacted] [--timeout-ms <n>]',
             workflowInspect:
               '/ai:workflow <list [--status <s>] [--workflow <id>] | inspect <workflowRunId> | retry <workflowRunId> [--access <mode>]>',
+            workflowResume:
+              '/ai:workflow <resume-plan <id> | resume <id> [--access <mode>] | resolve-interruption <id> --write-outcome <applied|not-applied|unknown> [--evidence <text>]...>',
             task: '/ai:<status|result|cancel> <taskId>',
             taskInspect: '/ai:task <list | inspect <taskId> | cleanup>',
           },
@@ -197,7 +230,8 @@ export class ClaudeCodeHost {
             rescueVerification: 'verify-execution runs deterministic commands (exit-code driven); an LLM opinion is not verification evidence and can never produce or upgrade "verified"',
             handoffTransfer: 'native-session-transfer is reported only when a provider advertises a native session-import capability; context copying is never labelled a session transfer',
             cancellation: 'a workflow that stops waiting does NOT imply the provider process was terminated unless confirmed',
-            persistence: 'durable persistence does not mean automatic continuation; after a host restart unfinished work is classified "interrupted" and requires explicit retry (write authorization must be re-supplied)',
+            persistence: 'durable persistence does not mean automatic continuation; after a host restart unfinished work is classified "interrupted" and requires explicit retry or resume (write authorization must be re-supplied)',
+            resume: 'resume continues the SAME interrupted run from the next safe step; it is always explicit (startup never auto-resumes), lease-guarded (one resume at a time), and never re-runs an interrupted non-idempotent write (those require resolve-interruption or retry-from-start)',
           },
         };
       case 'capabilities':
@@ -209,6 +243,10 @@ export class ClaudeCodeHost {
         if (args[0] === 'list') return runWorkflowListCommand(args.slice(1), this.persistence.runStore);
         if (args[0] === 'inspect') return runWorkflowInspectCommand(args.slice(1), this.persistence.runStore);
         if (args[0] === 'retry') return runWorkflowRetryCommand(args.slice(1), this.persistenceDeps());
+        // Resume subcommands: continue the SAME interrupted run.
+        if (args[0] === 'resume-plan') return runResumePlanCommand(args.slice(1), this.resumeDeps());
+        if (args[0] === 'resume') return runResumeCommand(args.slice(1), this.resumeDeps());
+        if (args[0] === 'resolve-interruption') return runResolveInterruptionCommand(args.slice(1), this.resumeDeps());
         return runWorkflowCommand(args, {
           workflowEngine: this.workflowEngine,
           handoffEngine: this.handoffEngine,

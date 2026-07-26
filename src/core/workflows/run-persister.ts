@@ -7,6 +7,7 @@ import {
 import { toPersistedError, isoAt } from '../persistence/serialization.js';
 import type { WorkflowRunStore } from '../persistence/workflow-run-store.js';
 import type { WorkflowContext, WorkflowStatus } from './workflow.js';
+import type { ResumeReasonCode } from './resume/resume-types.js';
 
 export interface RunPersisterSeed {
   workflowRunId: string;
@@ -16,6 +17,16 @@ export interface RunPersisterSeed {
   input: unknown;
   attempt: number;
   retryOfWorkflowRunId?: string;
+  workflowDefinitionVersion?: number;
+  workflowDefinitionFingerprint?: string;
+}
+
+export interface RunPersisterResumeSeed {
+  run: PersistedWorkflowRun;
+  resumeFromStepId: string;
+  reasonCode: ResumeReasonCode;
+  ownerId: string;
+  now?: () => number;
 }
 
 /**
@@ -28,8 +39,42 @@ export interface RunPersisterSeed {
  */
 export class RunPersister {
   private run: PersistedWorkflowRun | undefined;
+  private resumed = false;
+  private evidenceArchived = false;
 
-  constructor(private readonly store: WorkflowRunStore | undefined, seed: RunPersisterSeed) {
+  /** Enter resume mode over an EXISTING run: reuse id, preserve createdAt, bump resume bookkeeping. */
+  static forResume(store: WorkflowRunStore, seed: RunPersisterResumeSeed): RunPersister {
+    const p = new RunPersister(store, {
+      workflowRunId: seed.run.workflowRunId,
+      workflowId: seed.run.workflowId,
+      providerId: seed.run.providerId ?? '',
+      accessMode: seed.run.accessMode ?? 'read-only',
+      input: seed.run.input,
+      attempt: seed.run.attempt,
+    }, { skipCreate: true });
+    const at = isoAt((seed.now ?? Date.now)());
+    const resumeAttempt = (seed.run.resumeAttempt ?? 0) + 1;
+    p.run = {
+      ...seed.run,
+      status: 'running',
+      resumeAttempt,
+      lastResumedAt: at,
+      updatedAt: at,
+      resumeHistory: [
+        ...(seed.run.resumeHistory ?? []),
+        { resumeAttempt, resumeFromStepId: seed.resumeFromStepId, reasonCode: seed.reasonCode, ownerId: seed.ownerId, resumedAt: at },
+      ],
+    };
+    p.resumed = true;
+    store.updateRun(p.run);
+    return p;
+  }
+
+  constructor(
+    private readonly store: WorkflowRunStore | undefined,
+    seed: RunPersisterSeed,
+    opts: { skipCreate?: boolean } = {},
+  ) {
     if (!store) return;
     const at = isoAt();
     this.run = {
@@ -47,8 +92,14 @@ export class RunPersister {
       ...(seed.retryOfWorkflowRunId !== undefined
         ? { retryOfWorkflowRunId: seed.retryOfWorkflowRunId }
         : {}),
+      ...(seed.workflowDefinitionVersion !== undefined
+        ? { workflowDefinitionVersion: seed.workflowDefinitionVersion }
+        : {}),
+      ...(seed.workflowDefinitionFingerprint !== undefined
+        ? { workflowDefinitionFingerprint: seed.workflowDefinitionFingerprint }
+        : {}),
     };
-    store.createRun(this.run);
+    if (!opts.skipCreate) store.createRun(this.run);
   }
 
   /**
@@ -65,6 +116,10 @@ export class RunPersister {
   ): void {
     if (!this.run) return;
     this.foldSettled(ctx);
+    // Capture the cumulative data produced by all steps completed BEFORE this one, so a crash
+    // mid-step leaves run.output holding the preserved steps' interpreted data (used as
+    // seededData on resume). finalize() still captures the terminal output.
+    if (Object.keys(ctx.data).length > 0) this.run.output = ctx.data;
     this.run.currentStepId = stepId;
     const step = this.stepFor(stepId);
     step.status = 'running';
@@ -84,6 +139,11 @@ export class RunPersister {
 
   captureEvidence(evidence: unknown): void {
     if (!this.run) return;
+    if (this.resumed && this.run.verificationEvidence !== undefined && !this.evidenceArchived) {
+      this.run.verificationAttempts = [...(this.run.verificationAttempts ?? []), this.run.verificationEvidence];
+      this.run.activeVerificationAttempt = this.run.verificationAttempts.length;
+      this.evidenceArchived = true;
+    }
     this.run.verificationEvidence = evidence;
     this.flush();
   }

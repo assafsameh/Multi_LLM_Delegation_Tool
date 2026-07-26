@@ -29,9 +29,9 @@ function fail(e: unknown): Err {
 }
 
 /** Operator-facing run view — safe fields only, redacted; no SQLite implementation detail. */
-function runView(run: PersistedWorkflowRun): Record<string, unknown> {
+export function runView(run: PersistedWorkflowRun): Record<string, unknown> {
   const verification = (run.output as { verification?: unknown } | undefined)?.verification;
-  return redactForStorage({
+  const view = redactForStorage({
     workflowRunId: run.workflowRunId,
     workflowId: run.workflowId,
     provider: run.providerId,
@@ -51,7 +51,23 @@ function runView(run: PersistedWorkflowRun): Record<string, unknown> {
     startedAt: run.startedAt,
     completedAt: run.completedAt,
     updatedAt: run.updatedAt,
-  });
+    // Resume fields (Safe Mid-Workflow Resume V1).
+    resumeAssessment: run.resumeAssessment,
+    resumeFromStepId: run.resumeAssessment?.resumeFromStepId,
+    requiresWriteAuthorization: run.resumeAssessment?.requiresWriteAuthorization,
+    workflowDefinitionVersion: run.workflowDefinitionVersion,
+    resumeAttempt: run.resumeAttempt,
+    ...(run.lease ? { lease: { ownerId: run.lease.ownerId, expiresAt: run.lease.expiresAt } } : {}),
+    ...(run.resolution ? { resolution: run.resolution } : {}),
+  }) as Record<string, unknown>;
+  // requiresWriteAuthorization is a boolean flag, not a secret; the redactor's key heuristic
+  // (matches "authorization") would otherwise mask it. Re-attach the real value after redaction.
+  view['requiresWriteAuthorization'] = run.resumeAssessment?.requiresWriteAuthorization;
+  if (view['resumeAssessment'] && typeof view['resumeAssessment'] === 'object') {
+    (view['resumeAssessment'] as Record<string, unknown>)['requiresWriteAuthorization'] =
+      run.resumeAssessment?.requiresWriteAuthorization;
+  }
+  return view;
 }
 
 function flag(argv: string[], name: string): string | undefined {
