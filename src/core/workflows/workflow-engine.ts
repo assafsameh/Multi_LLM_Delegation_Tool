@@ -19,6 +19,8 @@ import {
 } from '../verification/command-resolver.js';
 import { classifyVerification, type VerificationEvidence } from '../verification/evidence.js';
 import type { VerificationEngine } from '../verification/verification-engine.js';
+import type { WorkflowRunStore } from '../persistence/workflow-run-store.js';
+import { RunPersister } from './run-persister.js';
 import type { WorkflowRegistry } from './workflow-registry.js';
 import type {
   SkipReason,
@@ -42,6 +44,8 @@ export interface WorkflowEngineDeps {
   primaryAgent: string;
   /** Optional deterministic verification (for verification steps). */
   verification?: VerificationEngine;
+  /** Optional durable run store; when present, run state survives host restarts. */
+  runStore?: WorkflowRunStore;
   workspaceRoot?: string;
   config?: OrchestratorConfig;
   detect?: () => DetectionResult;
@@ -79,9 +83,11 @@ export class WorkflowEngine {
       request.accessMode ?? def.defaultAccessMode ?? 'read-only';
     const executionMode = request.executionMode ?? 'foreground';
 
+    const workflowRunId = request.workflowRunId ?? randomUUID();
+    const attempt = request.attempt ?? 1;
     const ctx: WorkflowContext = {
       workflowId: def.id,
-      workflowRunId: randomUUID(),
+      workflowRunId,
       providerId: request.providerId,
       objective: request.objective,
       authorizedAccess,
@@ -89,6 +95,18 @@ export class WorkflowEngine {
       data: {},
       stepResults: [],
     };
+
+    const persister = new RunPersister(this.deps.runStore, {
+      workflowRunId,
+      workflowId: def.id,
+      providerId: request.providerId,
+      accessMode: authorizedAccess,
+      input: this.persistedInput(request),
+      attempt,
+      ...(request.retryOfWorkflowRunId !== undefined
+        ? { retryOfWorkflowRunId: request.retryOfWorkflowRunId }
+        : {}),
+    });
 
     const start = Date.now();
     const deadline = start + resolveTimeout({ executionMode, taskTimeoutMs: request.timeoutMs });
@@ -107,6 +125,7 @@ export class WorkflowEngine {
       }
 
       if (step.kind === 'verification') {
+        persister.beginStep(ctx, step.id, step.capabilityType, step.capabilityId, false);
         const stepTaskId = randomUUID();
         const runPromise = this.runVerification(ctx, request, remaining, stepTaskId);
         runPromise.catch(() => undefined);
@@ -131,6 +150,7 @@ export class WorkflowEngine {
 
         const evidence = raced.evidence;
         ctx.data.verificationEvidence = evidence;
+        persister.captureEvidence(evidence);
         const level = classifyVerification(evidence);
         ctx.data.verification = level;
         const required = request.verification?.required === true;
@@ -225,6 +245,7 @@ export class WorkflowEngine {
         break;
       }
 
+      persister.beginStep(ctx, step.id, effectiveType, effectiveId, isWriteAccess(stepAccess));
       const stepTaskId = randomUUID();
       const runPromise = this.execute(step, ctx, effectiveType, effectiveId, stepAccess, remaining, request, stepTaskId);
       runPromise.catch(() => undefined); // abandoned step must not raise unhandled rejection
@@ -274,6 +295,7 @@ export class WorkflowEngine {
       }
 
       step.interpret?.(outcome.result, ctx);
+      persister.captureSession(outcome.result);
       ctx.stepResults.push({
         stepId: step.id,
         capabilityType: effectiveType,
@@ -283,14 +305,28 @@ export class WorkflowEngine {
       });
     }
 
+    persister.finalize(status, ctx);
+
     return {
       workflowId: def.id,
+      workflowRunId,
       provider: request.providerId,
       status,
       steps: ctx.stepResults,
       summary: this.summarize(def.id, status, ctx.stepResults),
       ...(Object.keys(ctx.data).length > 0 ? { outputs: ctx.data } : {}),
       metadata: { execution, durationMs: Date.now() - start, advisory: true },
+    };
+  }
+
+  /** Minimal, reusable-on-retry validated input persisted with the run. */
+  private persistedInput(request: WorkflowRequest): unknown {
+    return {
+      objective: request.objective,
+      ...(request.accessMode !== undefined ? { accessMode: request.accessMode } : {}),
+      ...(request.executionMode !== undefined ? { executionMode: request.executionMode } : {}),
+      ...(request.timeoutMs !== undefined ? { timeoutMs: request.timeoutMs } : {}),
+      ...(request.verification !== undefined ? { verification: request.verification } : {}),
     };
   }
 

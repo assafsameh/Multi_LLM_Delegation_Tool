@@ -1,0 +1,132 @@
+import type { OrchestratorResult } from '../results/result.js';
+import {
+  type PersistedWorkflowRun,
+  type PersistedWorkflowStep,
+  type RunStatus,
+} from '../persistence/records.js';
+import { toPersistedError, isoAt } from '../persistence/serialization.js';
+import type { WorkflowRunStore } from '../persistence/workflow-run-store.js';
+import type { WorkflowContext, WorkflowStatus } from './workflow.js';
+
+export interface RunPersisterSeed {
+  workflowRunId: string;
+  workflowId: string;
+  providerId: string;
+  accessMode: string;
+  input: unknown;
+  attempt: number;
+  retryOfWorkflowRunId?: string;
+}
+
+/**
+ * Incrementally persists a workflow run's durable state. A no-op when no store is configured,
+ * so the engine behaves identically without persistence. The run is created `running`; each
+ * step is flushed as `running` BEFORE its external execution begins, and every already-settled
+ * step is folded to its final status at each boundary (so a real crash mid-step preserves the
+ * completed steps and leaves only the in-flight step `running`). Provider session metadata is
+ * stored OPAQUELY. Redaction-at-rest is applied by the durable store on write.
+ */
+export class RunPersister {
+  private run: PersistedWorkflowRun | undefined;
+
+  constructor(private readonly store: WorkflowRunStore | undefined, seed: RunPersisterSeed) {
+    if (!store) return;
+    const at = isoAt();
+    this.run = {
+      workflowRunId: seed.workflowRunId,
+      workflowId: seed.workflowId,
+      providerId: seed.providerId,
+      status: 'running',
+      accessMode: seed.accessMode,
+      input: seed.input,
+      steps: [],
+      attempt: seed.attempt,
+      createdAt: at,
+      startedAt: at,
+      updatedAt: at,
+      ...(seed.retryOfWorkflowRunId !== undefined
+        ? { retryOfWorkflowRunId: seed.retryOfWorkflowRunId }
+        : {}),
+    };
+    store.createRun(this.run);
+  }
+
+  /**
+   * Folds settled steps to their final status, then marks `stepId` as the running current
+   * step, flushing before execution begins. So on a crash: prior steps stay settled, the
+   * current step is `running`.
+   */
+  beginStep(
+    ctx: WorkflowContext,
+    stepId: string,
+    capabilityType: 'common' | 'native',
+    capabilityId: string,
+    write: boolean,
+  ): void {
+    if (!this.run) return;
+    this.foldSettled(ctx);
+    this.run.currentStepId = stepId;
+    const step = this.stepFor(stepId);
+    step.status = 'running';
+    step.capabilityType = capabilityType;
+    step.capabilityId = capabilityId;
+    step.write = write;
+    step.startedAt = isoAt();
+    this.flush();
+  }
+
+  /** Captures opaque provider session metadata (never interpreted here). */
+  captureSession(result: OrchestratorResult | undefined): void {
+    if (!this.run || !result?.metadata?.providerStatus) return;
+    this.run.providerSessionMetadata = result.metadata.providerStatus;
+    this.flush();
+  }
+
+  captureEvidence(evidence: unknown): void {
+    if (!this.run) return;
+    this.run.verificationEvidence = evidence;
+    this.flush();
+  }
+
+  /** Writes the terminal status after folding all settled step results and outputs. */
+  finalize(status: WorkflowStatus, ctx: WorkflowContext): void {
+    if (!this.run || !this.store) return;
+    this.foldSettled(ctx);
+    if (Object.keys(ctx.data).length > 0) this.run.output = ctx.data;
+    if (ctx.data.verificationEvidence !== undefined) {
+      this.run.verificationEvidence = ctx.data.verificationEvidence;
+    }
+    this.run.status = status as RunStatus;
+    delete this.run.currentStepId;
+    this.run.completedAt = isoAt();
+    this.flush();
+  }
+
+  private foldSettled(ctx: WorkflowContext): void {
+    if (!this.run) return;
+    for (const sr of ctx.stepResults) {
+      const step = this.stepFor(sr.stepId);
+      step.status = sr.status;
+      step.capabilityType = sr.capabilityType;
+      step.capabilityId = sr.capabilityId;
+      if (sr.summary !== undefined) step.summary = sr.summary;
+      if (sr.skipReason !== undefined) step.skipReason = sr.skipReason;
+      if (sr.error !== undefined) step.error = toPersistedError(sr.error);
+      if (step.completedAt === undefined) step.completedAt = isoAt();
+    }
+  }
+
+  private stepFor(stepId: string): PersistedWorkflowStep {
+    const existing = this.run!.steps.find((s) => s.stepId === stepId);
+    if (existing) return existing;
+    const created: PersistedWorkflowStep = { stepId, status: 'running', attempt: this.run!.attempt };
+    this.run!.steps.push(created);
+    return created;
+  }
+
+  private flush(): void {
+    if (!this.store || !this.run) return;
+    this.run.updatedAt = isoAt();
+    this.store.updateRun(this.run);
+  }
+}

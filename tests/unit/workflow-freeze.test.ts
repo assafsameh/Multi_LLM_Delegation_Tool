@@ -30,11 +30,27 @@ function setup(provider: LlmProvider, defs: WorkflowDefinition[]) {
 }
 
 describe('Workflow V1 frozen vocabulary', () => {
+  // v0.2.0: `interrupted` added as a recovery-only status (Durable Task Persistence V1).
+  // It is set exclusively by durable startup recovery — the live engine never emits it.
   it('freezes the workflow status set', () => {
-    expect(WORKFLOW_STATUSES).toEqual(['completed', 'failed', 'stopped', 'timed_out', 'cancelled']);
+    expect(WORKFLOW_STATUSES).toEqual([
+      'completed',
+      'failed',
+      'stopped',
+      'timed_out',
+      'cancelled',
+      'interrupted',
+    ]);
   });
   it('freezes the step status set', () => {
-    expect(STEP_STATUSES).toEqual(['completed', 'skipped', 'failed', 'cancelled', 'timed_out']);
+    expect(STEP_STATUSES).toEqual([
+      'completed',
+      'skipped',
+      'failed',
+      'cancelled',
+      'timed_out',
+      'interrupted',
+    ]);
   });
   it('freezes the skip-reason set', () => {
     expect(SKIP_REASONS).toEqual([

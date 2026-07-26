@@ -8,9 +8,18 @@ export type WorkflowStatus =
   | 'failed'
   | 'stopped'
   | 'timed_out'
-  | 'cancelled';
+  | 'cancelled'
+  // Recovery-only: set by durable startup recovery, never by the live engine.
+  | 'interrupted';
 
-export type StepStatus = 'completed' | 'skipped' | 'failed' | 'cancelled' | 'timed_out';
+export type StepStatus =
+  | 'completed'
+  | 'skipped'
+  | 'failed'
+  | 'cancelled'
+  | 'timed_out'
+  // Recovery-only: a step that was mid-flight when the host lifecycle ended.
+  | 'interrupted';
 
 /** Frozen vocabulary of structured skip reasons (Workflow V1). */
 export type SkipReason =
@@ -34,6 +43,7 @@ export const WORKFLOW_STATUSES: readonly WorkflowStatus[] = [
   'stopped',
   'timed_out',
   'cancelled',
+  'interrupted',
 ];
 
 export const STEP_STATUSES: readonly StepStatus[] = [
@@ -42,6 +52,7 @@ export const STEP_STATUSES: readonly StepStatus[] = [
   'failed',
   'cancelled',
   'timed_out',
+  'interrupted',
 ];
 
 /** What a step sends to its capability, derived from accumulated workflow context. */
@@ -120,6 +131,12 @@ export interface WorkflowRequest {
   allowUnredacted?: boolean;
   execContext?: NativeExecContext;
   verification?: WorkflowVerificationRequest;
+  /** Explicit run id (retry reuses a pre-created run id); generated when omitted. */
+  workflowRunId?: string;
+  /** Attempt number (1 for a first run, N+1 for a retry). */
+  attempt?: number;
+  /** Links a retry to the run it re-attempts. */
+  retryOfWorkflowRunId?: string;
 }
 
 export interface StepResult {
@@ -134,6 +151,8 @@ export interface StepResult {
 
 export interface WorkflowResult {
   workflowId: string;
+  /** Opaque id of this run (durable persistence + retry lineage). */
+  workflowRunId: string;
   provider: string;
   status: WorkflowStatus;
   steps: StepResult[];
