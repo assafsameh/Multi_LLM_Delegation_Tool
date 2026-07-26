@@ -7,6 +7,7 @@ import {
 import { toPersistedError, isoAt } from '../persistence/serialization.js';
 import type { WorkflowRunStore } from '../persistence/workflow-run-store.js';
 import type { WorkflowContext, WorkflowStatus } from './workflow.js';
+import type { ResumeReasonCode } from './resume/resume-types.js';
 
 export interface RunPersisterSeed {
   workflowRunId: string;
@@ -20,6 +21,14 @@ export interface RunPersisterSeed {
   workflowDefinitionFingerprint?: string;
 }
 
+export interface RunPersisterResumeSeed {
+  run: PersistedWorkflowRun;
+  resumeFromStepId: string;
+  reasonCode: ResumeReasonCode;
+  ownerId: string;
+  now?: () => number;
+}
+
 /**
  * Incrementally persists a workflow run's durable state. A no-op when no store is configured,
  * so the engine behaves identically without persistence. The run is created `running`; each
@@ -30,8 +39,44 @@ export interface RunPersisterSeed {
  */
 export class RunPersister {
   private run: PersistedWorkflowRun | undefined;
+  private resumed = false;
+  private resumeFromStepId?: string;
+  private evidenceArchived = false;
 
-  constructor(private readonly store: WorkflowRunStore | undefined, seed: RunPersisterSeed) {
+  /** Enter resume mode over an EXISTING run: reuse id, preserve createdAt, bump resume bookkeeping. */
+  static forResume(store: WorkflowRunStore, seed: RunPersisterResumeSeed): RunPersister {
+    const p = new RunPersister(store, {
+      workflowRunId: seed.run.workflowRunId,
+      workflowId: seed.run.workflowId,
+      providerId: seed.run.providerId ?? '',
+      accessMode: seed.run.accessMode ?? 'read-only',
+      input: seed.run.input,
+      attempt: seed.run.attempt,
+    }, { skipCreate: true });
+    const at = isoAt((seed.now ?? Date.now)());
+    const resumeAttempt = (seed.run.resumeAttempt ?? 0) + 1;
+    p.run = {
+      ...seed.run,
+      status: 'running',
+      resumeAttempt,
+      lastResumedAt: at,
+      updatedAt: at,
+      resumeHistory: [
+        ...(seed.run.resumeHistory ?? []),
+        { resumeAttempt, resumeFromStepId: seed.resumeFromStepId, reasonCode: seed.reasonCode, ownerId: seed.ownerId, resumedAt: at },
+      ],
+    };
+    p.resumed = true;
+    p.resumeFromStepId = seed.resumeFromStepId;
+    store.updateRun(p.run);
+    return p;
+  }
+
+  constructor(
+    private readonly store: WorkflowRunStore | undefined,
+    seed: RunPersisterSeed,
+    opts: { skipCreate?: boolean } = {},
+  ) {
     if (!store) return;
     const at = isoAt();
     this.run = {
@@ -56,7 +101,7 @@ export class RunPersister {
         ? { workflowDefinitionFingerprint: seed.workflowDefinitionFingerprint }
         : {}),
     };
-    store.createRun(this.run);
+    if (!opts.skipCreate) store.createRun(this.run);
   }
 
   /**
@@ -92,6 +137,11 @@ export class RunPersister {
 
   captureEvidence(evidence: unknown): void {
     if (!this.run) return;
+    if (this.resumed && this.run.verificationEvidence !== undefined && !this.evidenceArchived) {
+      this.run.verificationAttempts = [...(this.run.verificationAttempts ?? []), this.run.verificationEvidence];
+      this.run.activeVerificationAttempt = this.run.verificationAttempts.length;
+      this.evidenceArchived = true;
+    }
     this.run.verificationEvidence = evidence;
     this.flush();
   }
