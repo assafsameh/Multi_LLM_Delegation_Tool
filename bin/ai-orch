@@ -9,6 +9,13 @@ CLI="$ROOT/dist/cli/bin.js"
 
 log() { printf '[ai-orch launcher] %s\n' "$1" >&2; }
 
+# 0. Require Node >= 20 (fail with a clear message instead of a cryptic runtime crash).
+node_major="$(node -e 'process.stdout.write(String(process.versions.node.split(".")[0]))' 2>/dev/null || echo 0)"
+if [ "$node_major" -lt 20 ]; then
+  log "Node >= 20 required (found $(node --version 2>/dev/null || echo 'no node on PATH'))"
+  exit 1
+fi
+
 # 1. Dependencies (better-sqlite3 is native; a local install is required).
 if [ ! -d "$ROOT/node_modules" ]; then
   log "installing dependencies (first run)…"

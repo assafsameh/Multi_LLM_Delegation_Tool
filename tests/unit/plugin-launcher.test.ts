@@ -32,4 +32,10 @@ describe('bin/ai-orch launcher', () => {
     expect(s).toContain('AI_ORCH_DB');
     expect(s).toContain('.ai-orch');
   });
+
+  it('requires Node >= 20 with a clear message', () => {
+    const s = src();
+    expect(s).toContain('node_major');
+    expect(s).toContain('-lt 20');
+  });
 });
