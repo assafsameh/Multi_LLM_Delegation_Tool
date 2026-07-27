@@ -58,6 +58,7 @@ interface SessionState {
  */
 export class CodexProvider implements LlmProvider {
   readonly id = 'codex';
+  readonly auth = { kind: 'cli-login' as const, setupCommand: 'codex login' };
 
   private readonly capabilities: ProviderCapabilities = {
     common: [...COMMON],

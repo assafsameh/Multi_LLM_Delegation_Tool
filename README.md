@@ -46,6 +46,12 @@ ai-orch status|result|cancel <taskId>
 Every command returns a JSON result envelope or a typed error envelope on stdout; structured,
 secret-safe logs go to stderr. Exit code is `0` on `ok`, `1` otherwise.
 
+## Claude Code plugin (`/ai:*`)
+
+Prefer slash commands over manual CLI calls? Install the bundled plugin and use `/ai:review`,
+`/ai:delegate`, `/ai:rescue`, `/ai:capabilities`, and `/ai:setup` directly inside Claude Code.
+See **[docs/plugin.md](docs/plugin.md)**. `ai-orch` remains the execution engine.
+
 ## Providers & capability mapping
 
 Common capabilities are portable; native capabilities are provider-specific and invoked only via

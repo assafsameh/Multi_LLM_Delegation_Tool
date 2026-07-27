@@ -1,0 +1,6 @@
+{
+  "name": "ai",
+  "version": "0.3.0",
+  "description": "Multi-LLM Orchestrator — provider-agnostic review, delegation, rescue, and handoff via the ai-orch engine. All external provider output is advisory.",
+  "author": { "name": "Sameh Assaf", "email": "assaf.sameh@gmail.com" }
+}

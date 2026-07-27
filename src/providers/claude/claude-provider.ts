@@ -26,6 +26,7 @@ export interface ClaudeProviderOptions {
  */
 export class ClaudeProvider implements LlmProvider {
   readonly id = 'claude';
+  readonly auth = { kind: 'session' as const };
 
   private readonly capabilities: ProviderCapabilities = { common: [...COMMON], native: [] };
 

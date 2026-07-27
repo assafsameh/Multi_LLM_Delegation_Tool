@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Bundled launcher for the Multi-LLM Orchestrator Claude Code plugin.
+# Deterministically runs the local ai-orch CLI, bootstrapping deps/build on first use.
+# All bootstrap output goes to stderr so stdout stays a clean JSON envelope.
+set -euo pipefail
+
+ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+CLI="$ROOT/dist/cli/bin.js"
+
+log() { printf '[ai-orch launcher] %s\n' "$1" >&2; }
+
+# 0. Require Node >= 20 (fail with a clear message instead of a cryptic runtime crash).
+node_major="$(node -e 'process.stdout.write(String(process.versions.node.split(".")[0]))' 2>/dev/null || echo 0)"
+if [ "$node_major" -lt 20 ]; then
+  log "Node >= 20 required (found $(node --version 2>/dev/null || echo 'no node on PATH'))"
+  exit 1
+fi
+
+# 1. Dependencies (better-sqlite3 is native; a local install is required).
+if [ ! -d "$ROOT/node_modules" ]; then
+  log "installing dependencies (first run)…"
+  (cd "$ROOT" && npm install --no-fund --no-audit) >&2
+fi
+
+# 2. Build if the CLI is missing or older than any TypeScript source.
+if [ ! -f "$CLI" ] || [ -n "$(find "$ROOT/src" -name '*.ts' -newer "$CLI" -print -quit 2>/dev/null)" ]; then
+  log "building ai-orch…"
+  (cd "$ROOT" && npm run build) >&2
+fi
+
+# 3. Durable-by-default persistence unless the user configured AI_ORCH_DB.
+if [ -z "${AI_ORCH_DB:-}" ]; then
+  mkdir -p "$ROOT/.ai-orch"
+  export AI_ORCH_DB="$ROOT/.ai-orch/orchestrator.db"
+fi
+
+# 4. Hand off to the real CLI (inherits env; passes exit code through).
+exec node "$CLI" "$@"

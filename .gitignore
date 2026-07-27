@@ -7,3 +7,6 @@ coverage/
 
 # Installed spec-kit agent skills (tooling, may hold local state) — not project source.
 .claude/
+
+# Per-plugin SQLite data dir created by the bootstrap launcher.
+.ai-orch/
