@@ -9,16 +9,57 @@ See the full spec under [`specs/001-multi-llm-orchestrator/`](specs/001-multi-ll
 (spec, plan, contracts, capability matrix) and the governing
 [constitution](.specify/memory/constitution.md).
 
-## Requirements
+## Installation
 
-- Node.js 20 LTS
-- Optional real providers (auto-detected; unavailable ones are simply not advertised):
-  - **Codex** — `codex` CLI, authenticated (`codex login`)
-  - **Claude** — `claude` CLI (Claude Code)
-  - **GLM** — HTTP API, `GLM_API_KEY` in the environment
-  - **Kimi** — Moonshot HTTP API, `MOONSHOT_API_KEY` in the environment
+> This tool is **not published to npm** — don't `npm install multi-llm-orchestrator`.
+> Install it either as a Claude Code plugin (recommended) or as a standalone CLI, both from
+> this Git repository.
 
-## Build & test
+### Prerequisites
+
+- **Node.js ≥ 20** (20 LTS).
+- **git**.
+- A **C toolchain** for the first install — `better-sqlite3` is a native module:
+  - Linux: `build-essential python3`
+  - macOS: Xcode Command Line Tools (`xcode-select --install`)
+  - Windows: VS Build Tools
+- **Claude Code** — only for the plugin path (Option A).
+
+### Option A — Claude Code plugin (recommended)
+
+Drive everything with `/ai:*` slash commands, no manual CLI calls. From a Claude Code session:
+
+```
+/plugin marketplace add assafsameh/Multi_LLM_Delegation_Tool
+/plugin install ai
+/ai:setup            # reports which providers are available + how to fix any that aren't
+```
+
+On first use the bundled launcher installs dependencies and builds the CLI locally — nothing is
+installed globally. Full reference: **[docs/plugin.md](docs/plugin.md)**.
+
+### Option B — standalone CLI (without Claude Code)
+
+```bash
+git clone https://github.com/assafsameh/Multi_LLM_Delegation_Tool.git
+cd Multi_LLM_Delegation_Tool
+npm install                        # builds better-sqlite3 (needs the C toolchain above)
+npm run build                      # compiles TypeScript → dist/
+node dist/cli/bin.js capabilities  # verify it runs
+npm link                           # optional: expose `ai-orch` globally
+```
+
+### Providers (optional, auto-detected)
+
+Real providers are auto-detected; unavailable ones are simply not advertised. None are required to
+run the tool or its tests.
+
+- **Codex** — `codex` CLI, authenticated (`codex login`)
+- **Claude** — `claude` CLI (uses your current Claude Code session; no key)
+- **GLM** — HTTP API, `GLM_API_KEY` in the environment
+- **Kimi** — Moonshot HTTP API, `MOONSHOT_API_KEY` in the environment
+
+## Build & test (contributors)
 
 ```bash
 npm install
