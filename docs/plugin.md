@@ -36,16 +36,8 @@ locally (progress prints to the terminal). Nothing is installed globally.
 
 ### Standalone CLI (without Claude Code)
 
-To use the `ai-orch` engine directly on a new device:
-
-```bash
-git clone https://github.com/assafsameh/Multi_LLM_Delegation_Tool.git
-cd Multi_LLM_Delegation_Tool
-npm install                        # builds better-sqlite3 (needs the C toolchain above)
-npm run build                      # compiles TypeScript → dist/
-node dist/cli/bin.js capabilities  # verify it runs
-# optional: `npm link` to expose the `ai-orch` command globally
-```
+To use the `ai-orch` engine directly, without the plugin surface, see
+**[README → Installation → Option B](../README.md#option-b--standalone-cli-without-claude-code)**.
 
 A credential-free sanity check that the install works: `npm test` should be green (no provider
 keys required).
