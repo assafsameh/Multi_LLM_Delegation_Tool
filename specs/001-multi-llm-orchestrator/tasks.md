@@ -215,7 +215,7 @@ contracts → US4 conformance · T070/T071 → host surface for US1–US5 · T07
 - [x] T068 Implement `ClaudeProvider` (independent invocation) in `src/providers/claude/claude-provider.ts` + audited native capabilities in `src/providers/claude/native/`; validate self-provider independence semantics per FR-019
 - [x] T069 [P] Run `ProviderContract` + `NativeCapabilityContract` suites against Codex, GLM, Claude providers (SC-008)
 - [x] T070 Implement Claude Code host adapter (`/ai:*` slash commands over the CLI) in `src/hosts/claude-code/claude-code-host.ts` + `src/hosts/claude-code/commands/` per `contracts/host-commands.md` (no invented registration)
-- [ ] T071 [P] Add optional MCP tool surface mirroring the CLI in `src/hosts/claude-code/mcp/` per research R2
+- [x] T071 [P] Add optional MCP tool surface mirroring the CLI in `src/hosts/claude-code/mcp/` per research R2
 - [x] T072 [P] Add opt-in live integration tests (env-gated) for Claude/Codex/GLM common + audited native capabilities in `tests/integration/` per FR-032/FR-034
 
 **Checkpoint**: Real providers + host operational; live tests pass when credentials present.
@@ -224,12 +224,12 @@ contracts → US4 conformance · T070/T071 → host surface for US1–US5 · T07
 
 ## Phase 9: Polish & Cross-Cutting Concerns
 
-- [ ] T073 [P] Secret-redaction regression corpus + test in `tests/unit/redaction-corpus.test.ts` (SC-003/012)
-- [ ] T074 [P] Concurrency + timeout edge cases and provider-specific concurrency limits in `tests/unit/concurrency-edge.test.ts`
-- [ ] T075 [P] Error normalization + retry-boundary tests across common/native in `tests/unit/error-normalization.test.ts`
-- [ ] T076 Verify `lint:boundaries` fails on a deliberate `core/`→`providers/` import (SC-006) and document in CI
+- [x] T073 [P] Secret-redaction regression corpus + test in `tests/unit/redaction-corpus.test.ts` (SC-003/012)
+- [x] T074 [P] Concurrency + timeout edge cases and provider-specific concurrency limits in `tests/unit/concurrency-edge.test.ts`
+- [x] T075 [P] Error normalization + retry-boundary tests across common/native in `tests/unit/error-normalization.test.ts`
+- [x] T076 Verify `lint:boundaries` fails on a deliberate `core/`→`providers/` import (SC-006) and document in CI (`.github/workflows/ci.yml` + guard test `tests/unit/boundary-guard.test.ts`)
 - [x] T077 [P] Author `README.md` usage + configuration docs (config block, env-based credentials) referencing `contracts/`
-- [ ] T078 Run `quickstart.md` scenarios 1–9 end-to-end against FakeProvider and confirm expected outcomes
+- [x] T078 Run `quickstart.md` scenarios 1–9 end-to-end against FakeProvider and confirm expected outcomes (`tests/unit/quickstart-scenarios.test.ts`)
 
 ---
 
