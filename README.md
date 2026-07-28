@@ -16,6 +16,7 @@ See the full spec under [`specs/001-multi-llm-orchestrator/`](specs/001-multi-ll
   - **Codex** — `codex` CLI, authenticated (`codex login`)
   - **Claude** — `claude` CLI (Claude Code)
   - **GLM** — HTTP API, `GLM_API_KEY` in the environment
+  - **Kimi** — Moonshot HTTP API, `MOONSHOT_API_KEY` in the environment
 
 ## Build & test
 
@@ -65,11 +66,12 @@ Common capabilities are portable; native capabilities are provider-specific and 
 | `codex` | Codex CLI (`codex exec`) | review, challenge, delegate, consult | `apply-diff` (`codex apply`, **write**, requires git repo) |
 | `claude` | Claude CLI (`claude -p`, separate process) | review, challenge, delegate, consult | *(none advertised — pending live native verification)* |
 | `glm` | HTTP API | review, challenge, delegate, consult | *(none advertised)* |
+| `kimi` | Moonshot HTTP API (OpenAI-compatible) | review, challenge, delegate, consult | *(none advertised)* |
 | `fake` | in-process | review, challenge | deterministic fixtures (testing) |
 
 Common-capability wiring:
-- `review` → `codex exec review` / `claude -p` / GLM chat-completions
-- `challenge` / `consult` / `delegate` → `codex exec` / `claude -p` / GLM with capability-specific
+- `review` → `codex exec review` / `claude -p` / GLM / Kimi chat-completions
+- `challenge` / `consult` / `delegate` → `codex exec` / `claude -p` / GLM / Kimi with capability-specific
   instructions; **read-only sandbox by default**, workspace-write only with explicit `--access workspace-write`.
 
 ## Orchestrator Workflows
@@ -116,8 +118,13 @@ and **[docs/workflow-resume.md](docs/workflow-resume.md)** for the full resume r
 ## Authentication
 
 Secrets are **never** stored in config files. Providers authenticate via their own mechanisms:
-`codex login` (Codex), the Claude Code session (Claude), and `GLM_API_KEY` in the environment (GLM).
-Outbound context and all logs pass a secret-redaction boundary.
+`codex login` (Codex), the Claude Code session (Claude), `GLM_API_KEY` in the environment (GLM), and
+`MOONSHOT_API_KEY` in the environment (Kimi). Outbound context and all logs pass a secret-redaction
+boundary.
+
+Kimi's endpoint and model are overridable without code changes: set `KIMI_BASE_URL`
+(e.g. `https://api.moonshot.cn/v1` for the China endpoint) and/or `KIMI_MODEL` (default
+`kimi-k2-0711-preview`).
 
 ## Known limitations & provider asymmetries (V1)
 
