@@ -16,10 +16,10 @@ commands — no manual `ai-orch` CLI calls, no global npm install. `ai-orch` rem
 From a Claude Code session, add this repository as a marketplace, then install the plugin. Use
 whichever source matches where the repo lives.
 
-**From GitHub** (recommended once published — replace `OWNER/REPO` with the real slug):
+**From GitHub** (recommended):
 
 ```
-/plugin marketplace add OWNER/REPO
+/plugin marketplace add assafsameh/Multi_LLM_Delegation_Tool
 /plugin install ai
 ```
 
@@ -39,8 +39,8 @@ locally (progress prints to the terminal). Nothing is installed globally.
 To use the `ai-orch` engine directly on a new device:
 
 ```bash
-git clone https://github.com/OWNER/REPO.git
-cd REPO
+git clone https://github.com/assafsameh/Multi_LLM_Delegation_Tool.git
+cd Multi_LLM_Delegation_Tool
 npm install                        # builds better-sqlite3 (needs the C toolchain above)
 npm run build                      # compiles TypeScript → dist/
 node dist/cli/bin.js capabilities  # verify it runs
