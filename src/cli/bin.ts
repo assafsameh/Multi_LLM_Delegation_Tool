@@ -6,6 +6,7 @@ import { ClaudeProvider } from '../providers/claude/claude-provider.js';
 import { CodexProvider } from '../providers/codex/codex-provider.js';
 import { FakeProvider } from '../providers/fake/fake-provider.js';
 import { GlmProvider } from '../providers/glm/glm-provider.js';
+import { KimiProvider } from '../providers/kimi/kimi-provider.js';
 import { ExecaCliRunner } from '../transports/cli/cli-runner.js';
 import { FetchHttpTransport } from '../transports/http/http-transport.js';
 import { resolveCliConfig } from './cli-config.js';
@@ -28,6 +29,15 @@ async function main(): Promise<void> {
   registry.register(
     new GlmProvider(new FetchHttpTransport(), {
       ...(process.env.GLM_API_KEY ? { apiKey: process.env.GLM_API_KEY } : {}),
+    }),
+  );
+  registry.register(
+    new KimiProvider(new FetchHttpTransport(), {
+      // Secret from the environment only (never config files). Endpoint/model are
+      // overridable for the China endpoint or a pinned model without code changes.
+      ...(process.env.MOONSHOT_API_KEY ? { apiKey: process.env.MOONSHOT_API_KEY } : {}),
+      ...(process.env.KIMI_BASE_URL ? { baseUrl: process.env.KIMI_BASE_URL } : {}),
+      ...(process.env.KIMI_MODEL ? { model: process.env.KIMI_MODEL } : {}),
     }),
   );
   registry.register(new FakeProvider());

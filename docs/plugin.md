@@ -62,6 +62,7 @@ provider-native fix:
 - **Codex** — run `codex login` yourself in a terminal.
 - **Claude** — uses your current Claude Code session; no key required.
 - **GLM** — set `GLM_API_KEY` in your shell environment.
+- **Kimi** — set `MOONSHOT_API_KEY` in your shell environment (optionally `KIMI_BASE_URL` / `KIMI_MODEL`).
 
 Secrets are never requested in chat and never stored by the plugin.
 

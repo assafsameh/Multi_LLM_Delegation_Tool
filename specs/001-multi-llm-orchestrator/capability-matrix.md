@@ -11,6 +11,7 @@ unverified is marked and not advertised as available (Constitution: Capability V
 | `codex` CLI | ✅ | 0.145.0 | Logged in (ChatGPT) | CLI subprocess |
 | `claude` CLI | ✅ | 2.1.170 | (Claude Code session) | CLI subprocess (`claude -p`) |
 | GLM | ❌ not installed | — | no key/env present | HTTP API (when configured) |
+| Kimi (Moonshot) | ❌ no key | — | no `MOONSHOT_API_KEY` present | HTTP API, OpenAI-compatible (when configured) |
 
 ## Codex (verified from CLI 0.145.0)
 
@@ -45,6 +46,13 @@ unverified is marked and not advertised as available (Constitution: Capability V
 - **Common mapping**: `review` / `challenge` / `consult` / `delegate` via chat-completions once configured.
 - **Native**: to be discovered against the live GLM API (reasoning controls, model selection); not fabricated.
 
+## Kimi / Moonshot (not present in this environment)
+
+- **Mechanism**: HTTP API, OpenAI-compatible chat-completions (mirrors the GLM adapter). Endpoint/model overridable via `KIMI_BASE_URL` / `KIMI_MODEL`; default `https://api.moonshot.ai/v1`, model `kimi-k2-0711-preview`.
+- **Availability**: reports **unavailable** here (no `MOONSHOT_API_KEY`). Adapter implemented against an injectable HTTP transport; live tests opt-in and credential-gated.
+- **Common mapping**: `review` / `challenge` / `consult` / `delegate` via chat-completions once configured.
+- **Native**: none advertised — no Kimi-native capability verified; not fabricated (no forced parity).
+
 ## Live verification results (2026-07-25, opt-in)
 
 | Provider | Live check | Result |
@@ -52,6 +60,7 @@ unverified is marked and not advertised as available (Constitution: Capability V
 | **claude** | real `consult` end-to-end through host → provider → `claude -p` | ✅ **`summary: "PONG"`**, `status: completed`, `independent: true`, `advisory: true`, exitCode 0, ~5.7s round trip |
 | **codex** | real `consult` + full read-only `rescue` through host → `codex exec` | ✅ **~7s per `consult`**, read-only rescue `diagnose→propose→verify` complete (apply skipped `write-not-authorized`). **Correction:** earlier "160s timeouts" were a **transport stdin bug** (the child's stdin was left open, blocking `codex exec`/`claude -p`), now fixed by closing stdin. Also fixed: `codex exec review` rejects `--sandbox` (removed from the review args). Both bugs were found by live verification. |
 | **glm** | — | ❌ not run — **blocker: no `GLM_API_KEY` configured**; provider truthfully reports `available: false`, discovery advertises nothing. |
+| **kimi** | — | ❌ not run — **blocker: no `MOONSHOT_API_KEY` configured**; provider truthfully reports `available: false`, discovery advertises nothing. |
 
 **Verified semantics against a live provider (Claude):** result envelope, execution identity + independence (separate `claude -p` process is genuinely independent), advisory flag, provider exit-code capture, structured lifecycle logging to stderr. Timeout/`AbortSignal`/cancellation are proven deterministically (TaskManager suite); provider-level cancel is honestly `unsupported` for both CLIs (no cancel command).
 
