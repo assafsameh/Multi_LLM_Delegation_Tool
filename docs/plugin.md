@@ -3,17 +3,52 @@
 Install the Multi-LLM Orchestrator as a Claude Code plugin and drive it with `/ai:*` slash
 commands — no manual `ai-orch` CLI calls, no global npm install. `ai-orch` remains the engine.
 
+## Prerequisites
+
+- **Node.js ≥ 20** — the bundled launcher hard-requires it and exits with a clear message otherwise.
+- **git**.
+- A **C toolchain** for the first `npm install` — `better-sqlite3` is a native module (Linux:
+  `build-essential python3`; macOS: Xcode Command Line Tools; Windows: VS Build Tools).
+- **Claude Code** installed (for the plugin surface).
+
 ## Install
 
-From a Claude Code session, add this repository as a marketplace and install the plugin:
+From a Claude Code session, add this repository as a marketplace, then install the plugin. Use
+whichever source matches where the repo lives.
+
+**From GitHub** (recommended once published — replace `OWNER/REPO` with the real slug):
+
+```
+/plugin marketplace add OWNER/REPO
+/plugin install ai
+```
+
+**From a local checkout** (development, or an air-gapped device):
 
 ```
 /plugin marketplace add /absolute/path/to/Multi_LLM_Delegation_Tool
 /plugin install ai
 ```
 
-On first use the bundled launcher (`bin/ai-orch`) installs dependencies and builds the CLI
+Claude Code reads `.claude-plugin/marketplace.json` (marketplace `multi-llm-orchestrator`, plugin
+`ai`). On first use the bundled launcher (`bin/ai-orch`) installs dependencies and builds the CLI
 locally (progress prints to the terminal). Nothing is installed globally.
+
+### Standalone CLI (without Claude Code)
+
+To use the `ai-orch` engine directly on a new device:
+
+```bash
+git clone https://github.com/OWNER/REPO.git
+cd REPO
+npm install                        # builds better-sqlite3 (needs the C toolchain above)
+npm run build                      # compiles TypeScript → dist/
+node dist/cli/bin.js capabilities  # verify it runs
+# optional: `npm link` to expose the `ai-orch` command globally
+```
+
+A credential-free sanity check that the install works: `npm test` should be green (no provider
+keys required).
 
 ## First run
 
