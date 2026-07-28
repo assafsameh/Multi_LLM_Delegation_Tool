@@ -52,6 +52,9 @@ Prefer slash commands over manual CLI calls? Install the bundled plugin and use 
 `/ai:delegate`, `/ai:rescue`, `/ai:capabilities`, and `/ai:setup` directly inside Claude Code.
 See **[docs/plugin.md](docs/plugin.md)**. `ai-orch` remains the execution engine.
 
+An **optional MCP tool surface** mirrors the same operations as MCP tools for programmatic hosts — a
+thin JSON-RPC front over the identical dispatch path. See **[docs/mcp.md](docs/mcp.md)**.
+
 ## Providers & capability mapping
 
 Common capabilities are portable; native capabilities are provider-specific and invoked only via
