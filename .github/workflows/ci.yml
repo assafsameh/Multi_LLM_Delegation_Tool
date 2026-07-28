@@ -1,0 +1,25 @@
+name: CI
+
+# Credential-free core validation. The architecture boundary check (SC-006, Constitution II:
+# src/core must not import from providers/hosts/transports) runs on every push and PR so a
+# boundary violation fails CI, not just local runs.
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      # Deterministic, credential-free suite (FakeProvider + fakes); no LLM quota used.
+      - run: npm test
+      # SC-006: fails if src/core/ imports from src/providers, src/hosts, or src/transports.
+      - run: npm run lint:boundaries
